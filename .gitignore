@@ -4,6 +4,7 @@ __pycache__/
 .DS_Store
 *.dSYM/
 baselines/c/nbhurdle_c
+baselines/c/nbhurdle_c_autovec
 baselines/c/nbhurdle_c_simd
 data/raw/*.dta
 /tmp/

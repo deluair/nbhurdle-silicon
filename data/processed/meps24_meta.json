@@ -1,8 +1,22 @@
 {
+  "age_top_coded_at": 85,
   "analytic_n": 14908,
   "bootstrap_B": 500,
   "bootstrap_seed": 20261224,
+  "chronic_reserve_audit": {
+    "by_var_negative_count": {
+      "ASTHDX": 6,
+      "DIABDX_M18": 4,
+      "HIBPDX": 99
+    },
+    "definition": "any_recorded_yes_in_HIBPDX_DIABDX_M18_ASTHDX",
+    "n_any_chronic_reserve": 101,
+    "n_chronic_reserve_no_yes": 82,
+    "n_complete_case_chronic": 14826,
+    "reference_group": "no_recorded_yes_including_82_reserve_code_adults_see_sensitivity"
+  },
   "design_cond_number": 22.2856,
+  "dua_url": "https://meps.ahrq.gov/data_stats/download_data/pufs/h256/h256doc.shtml",
   "feature_names": [
     "intercept",
     "public_only",
@@ -18,7 +32,8 @@
     "region_south"
   ],
   "k_features": 12,
-  "n_households_duid": 8944,
+  "kish_n_eff": 10559.65,
+  "n_dwelling_units_duid": 8944,
   "n_psus": 264,
   "n_strata": 105,
   "outcomes": {
@@ -27,26 +42,90 @@
       "max": 22,
       "mean_unweighted": 0.241548,
       "mean_weighted": 0.210984,
+      "n_eq_1": 1690,
+      "n_pos": 2390,
       "n_zero": 12518,
+      "pct_pos_eq_1_unweighted": 70.7113,
+      "pct_pos_eq_1_weighted": 72.8626,
       "pct_zero": 83.9683,
       "pct_zero_weighted": 85.5254,
       "var_unweighted": 0.512456,
-      "var_weighted": 0.422711
+      "var_weighted": 0.422711,
+      "weighted_hist_0_to_16_and_17plus": [
+        0.855254,
+        0.105466,
+        0.025341,
+        0.007993,
+        0.002947,
+        0.001388,
+        0.00086,
+        0.000373,
+        0.000127,
+        0.0,
+        0.000123,
+        0.0,
+        4.8e-05,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        7.9e-05
+      ]
     },
     "OBTOTV24": {
       "dispersion_ratio_weighted": 24.2954,
       "max": 216,
       "mean_unweighted": 8.502951,
       "mean_weighted": 7.81074,
+      "n_eq_1": 1766,
+      "n_pos": 11553,
       "n_zero": 3355,
+      "pct_pos_eq_1_unweighted": 15.2861,
+      "pct_pos_eq_1_weighted": 17.5804,
       "pct_zero": 22.5047,
       "pct_zero_weighted": 25.5745,
       "var_unweighted": 201.260138,
-      "var_weighted": 189.764697
+      "var_weighted": 189.764697,
+      "weighted_hist_0_to_16_and_17plus": [
+        0.255745,
+        0.130843,
+        0.091115,
+        0.070806,
+        0.053843,
+        0.047266,
+        0.035889,
+        0.03161,
+        0.025813,
+        0.022162,
+        0.018616,
+        0.016544,
+        0.014194,
+        0.01392,
+        0.012007,
+        0.011008,
+        0.009736,
+        0.138882
+      ]
     }
   },
   "puf_number": "HC-256",
   "raw_rows": 19140,
+  "sample_flow": {
+    "analytic_n": 14908,
+    "excl_neg_outcome": 0,
+    "excl_nonpos_weight": 354,
+    "excl_region24": 0,
+    "excl_rthlth53_reserve": 67,
+    "excl_under_18": 3811,
+    "raw_rows": 19140,
+    "rthlth53_excl_er_mean_weighted": 0.574898,
+    "rthlth53_excl_weighted_pop": 1075099.01,
+    "rthlth53_reserve_codes": {
+      "-1": 48,
+      "-7": 5,
+      "-8": 14
+    }
+  },
   "source": "AHRQ Medical Expenditure Panel Survey (MEPS) 2024 Full-Year Consolidated Data File (HC-256)",
   "source_url": "https://meps.ahrq.gov/mepsweb/data_files/pufs/h256/h256dta.zip",
   "survey_year": 2024,

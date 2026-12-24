@@ -19,9 +19,11 @@ from src.aarch64_asm import SP, XZR, Asm, write_macho_arm64
 from src.arm64_kernels import (
     SC_BND_NB2,
     SC_BND_ZT,
+    SC_BOOT_BND_ZT,
     SC_BOOT_OK,
     SC_CONV_LG,
     SC_CONV_NB2,
+    SC_CONV_POIS,
     SC_CONV_ZT,
     SC_GN_LG,
     SC_GN_NB2,
@@ -64,6 +66,7 @@ from src.arm64_kernels import (
     SCR_STAT_OUT,
     SCR_THETA_NB2,
     SCR_THETA_ZT,
+    SCR_TMP_PATH,
     SCR_TOTAL_SIZE,
     TABLE_CAP,
     WS_ARENA_SIZE,
@@ -73,6 +76,7 @@ from src.arm64_kernels import (
     WS_CNTFRQ,
     WS_FLAGS,
     WS_G,
+    WS_HAS_SINGLETON,
     WS_IN_DEV,
     WS_IN_INO,
     WS_IN_SIZE,
@@ -81,12 +85,14 @@ from src.arm64_kernels import (
     WS_N_PAD,
     WS_N_POS,
     WS_N_POS_PAD,
+    WS_NON_SINGLETON_STRATA,
     WS_OUT_BYTES,
     WS_OUT_DOUBLES,
     WS_P_A0,
     WS_P_A1,
     WS_P_A2,
     WS_P_ACTIVE,
+    WS_P_BOOT,
     WS_P_CL,
     WS_P_CL_POS,
     WS_P_COL_SORT,
@@ -107,6 +113,10 @@ from src.arm64_kernels import (
     WS_P_ST,
     WS_P_ST_CLS,
     WS_P_ST_OFF,
+    WS_P_TMP_EG0,
+    WS_P_TMP_EZ0,
+    WS_P_TMP_M0,
+    WS_P_TMP_P0,
     WS_P_W,
     WS_P_W_POS,
     WS_P_WB,
@@ -118,7 +128,6 @@ from src.arm64_kernels import (
     WS_P_Y_POS,
     WS_P_Y_POS_INT,
     WS_P_Z_BIN,
-    WS_P_BOOT,
     WS_RAW_PTR,
     WS_S,
     WS_SEED,
@@ -141,9 +150,13 @@ SYS_READ = 3
 SYS_WRITE = 4
 SYS_OPEN = 5
 SYS_CLOSE = 6
+SYS_UNLINK = 10
+SYS_GETPID = 20
 SYS_MUNMAP = 73
+SYS_RENAME = 128
 SYS_MMAP = 197
 SYS_FTRUNCATE = 201
+SYS_STAT64 = 338
 SYS_FSTAT64 = 339
 
 NBH1_MAGIC = 0x000000013148424E
@@ -260,8 +273,11 @@ def emit_syscall_helpers(a: Asm) -> None:
     a.label(f"{lm3}_end")
     a.ret()
 
-    # write_output_safe: opens argv2 WITHOUT O_TRUNC, checks fstat64 aliasing,
-    # ftruncate(fd, 0), write_all, checked close.
+    # write_output_safe: atomic output via sibling temp file + rename.
+    # 1. stat64(argv2) -> reject if (st_dev, st_ino) aliases input!
+    # 2. Build sibling path "<argv2>.tmp.<8-hex-pid>" in SCR_TMP_PATH.
+    # 3. open(tmp, O_WRONLY | O_CREAT | O_EXCL, 0644), fstat64 alias check,
+    #    write_all, checked close, rename(tmp, argv2). Unlinks tmp on error.
     # Args: x0=out_buf, x1=out_bytes. Returns x0=0 on ok, 6 on error.
     a.label("write_output_safe")
     a.stp_x_pre(29, 30, SP, -48)
@@ -269,55 +285,111 @@ def emit_syscall_helpers(a: Asm) -> None:
     a.str_x(22, SP, 32)
     a.mov(20, 0); a.mov(21, 1)
 
-    # open(argv2, O_WRONLY | O_CREAT, 0644) -- NO O_TRUNC!
+    # Check if argv2 already exists and aliases input (follows symlinks via stat64!)
     a.ldr_x(0, 19, WS_ARGV2)
-    a.movz(1, 0x0201)         # O_WRONLY (1) | O_CREAT (0x200)
-    a.movz(2, 0o644)
-    a.movz(16, SYS_OPEN)
-    a.svc(0x80)
-    a.b_cond("cs", "wos_err")
-    a.mov(22, 0)              # out_fd
-
-    # fstat64(out_fd, stat_out)
-    a.mov(0, 22)
     load_scr_ptr(a, 1, SCR_STAT_OUT)
-    a.movz(16, SYS_FSTAT64)
+    a.movz(16, SYS_STAT64)
     a.svc(0x80)
-    a.b_cond("cs", "wos_close_err")
-
-    # Aliasing check: (out.st_dev == in.st_dev && out.st_ino == in.st_ino) -> error 6!
+    a.b_cond("cs", "wos_mkpath")  # ENOENT or error -> proceed to temp creation
     load_scr_ptr(a, 1, SCR_STAT_OUT)
     a.ldr_w(2, 1, 0)          # out st_dev
     a.ldr_x(3, 1, 8)          # out st_ino
     a.ldr_x(4, 19, WS_IN_DEV)
     a.ldr_x(5, 19, WS_IN_INO)
-    a.cmp_reg(2, 4)
-    a.b_cond("ne", "wos_trunc")
-    a.cmp_reg(3, 5)
-    a.b_cond("eq", "wos_close_err")
+    a.cmp_reg(2, 4); a.b_cond("ne", "wos_mkpath")
+    a.cmp_reg(3, 5); a.b_cond("eq", "wos_err")
 
-    a.label("wos_trunc")
-    a.mov(0, 22)
-    a.movz(1, 0)
-    a.movz(16, SYS_FTRUNCATE)
+    # Build sibling temp path in SCR_TMP_PATH: copy argv2 + ".tmp." + 8 hex digits of pid
+    a.label("wos_mkpath")
+    a.ldr_x(0, 19, WS_ARGV2)
+    load_scr_ptr(a, 1, SCR_TMP_PATH)
+    a.movz(2, 0)              # len
+    lcp_p = a.uid("wos_cp")
+    a.label(lcp_p)
+    a.cmp_imm(2, 3900); a.b_cond("hs", "wos_err")
+    a.add_reg(3, 0, 2); a.ldr_b(4, 3, 0)
+    a.cbz(4, f"{lcp_p}_end")
+    a.add_reg(5, 1, 2); a.str_b(4, 5, 0)
+    a.add_imm(2, 2, 1); a.b(lcp_p)
+    a.label(f"{lcp_p}_end")
+    a.cbz(2, "wos_err")
+
+    # Append ".tmp."
+    a.add_reg(5, 1, 2)
+    for idx_ch, ch in enumerate(b".tmp."):
+        a.movz(4, ch)
+        a.str_b(4, 5, idx_ch)
+    a.add_imm(5, 5, 5)
+
+    # getpid() -> x0, emit 8 hex chars
+    a.stp_x_pre(5, 6, SP, -16)
+    a.movz(16, SYS_GETPID); a.svc(0x80)
+    a.ldp_x_post(5, 6, SP, 16)
+    a.mov(6, 0)               # pid
+    a.movz(7, 0)              # digit idx 0..7
+    lhex = a.uid("wos_hx")
+    a.label(lhex)
+    a.cmp_imm(7, 8); a.b_cond("hs", f"{lhex}_end")
+    a.and_lowbits(8, 6, 4)    # nibble
+    a.cmp_imm(8, 10); a.b_cond("lo", f"{lhex}_d")
+    a.add_imm(8, 8, 87); a.b(f"{lhex}_st")  # 'a' - 10 = 87
+    a.label(f"{lhex}_d")
+    a.add_imm(8, 8, 48)       # '0' = 48
+    a.label(f"{lhex}_st")
+    a.add_reg(9, 5, 7); a.str_b(8, 9, 0)
+    a.lsr_imm(6, 6, 4)
+    a.add_imm(7, 7, 1); a.b(lhex)
+    a.label(f"{lhex}_end")
+    a.str_b(XZR, 5, 8)        # NUL terminator
+
+    # open(tmp_path, O_WRONLY | O_CREAT | O_EXCL, 0644) -> 0x0A01
+    load_scr_ptr(a, 0, SCR_TMP_PATH)
+    a.movz(1, 0x0A01)
+    a.movz(2, 0o644)
+    a.movz(16, SYS_OPEN)
     a.svc(0x80)
-    a.b_cond("cs", "wos_close_err")
+    a.b_cond("cs", "wos_err")
+    a.mov(22, 0)              # tmp_fd
 
+    # fstat64(tmp_fd) defensive aliasing check
+    a.mov(0, 22)
+    load_scr_ptr(a, 1, SCR_STAT_OUT)
+    a.movz(16, SYS_FSTAT64)
+    a.svc(0x80)
+    a.b_cond("cs", "wos_close_unlink")
+    load_scr_ptr(a, 1, SCR_STAT_OUT)
+    a.ldr_w(2, 1, 0); a.ldr_x(3, 1, 8)
+    a.ldr_x(4, 19, WS_IN_DEV); a.ldr_x(5, 19, WS_IN_INO)
+    a.cmp_reg(2, 4); a.b_cond("ne", "wos_wr")
+    a.cmp_reg(3, 5); a.b_cond("eq", "wos_close_unlink")
+
+    a.label("wos_wr")
     a.mov(0, 22); a.mov(1, 20); a.mov(2, 21)
     a.bl("write_all")
-    a.cbnz(0, "wos_close_err")
+    a.cbnz(0, "wos_close_unlink")
 
-    # Checked close(out_fd)
+    # Checked close(tmp_fd)
     a.mov(0, 22)
     a.movz(16, SYS_CLOSE)
     a.svc(0x80)
-    a.b_cond("cs", "wos_err")
+    a.b_cond("cs", "wos_unlink_err")
+
+    # Atomic rename(tmp_path, argv2)
+    load_scr_ptr(a, 0, SCR_TMP_PATH)
+    a.ldr_x(1, 19, WS_ARGV2)
+    a.movz(16, SYS_RENAME)
+    a.svc(0x80)
+    a.b_cond("cs", "wos_unlink_err")
     a.movz(0, 0)
     a.b("wos_ret")
 
-    a.label("wos_close_err")
+    a.label("wos_close_unlink")
     a.mov(0, 22)
     a.movz(16, SYS_CLOSE)
+    a.svc(0x80)
+    a.label("wos_unlink_err")
+    load_scr_ptr(a, 0, SCR_TMP_PATH)
+    a.movz(16, SYS_UNLINK)
     a.svc(0x80)
     a.label("wos_err")
     a.movz(0, 6)
@@ -515,15 +587,32 @@ def emit_vuong_and_bootstrap(a: Asm) -> None:
     a.adr(15, "CONST_BASE"); load_cd(a, 2, "half")
     a.fmul_d(12, 0, 1); a.fmul_d(12, 12, 2)
 
+    # Degenerate variance guard: output NaN instead of dividing by 1e-30!
     load_cd(a, 3, "c_1e_30")
-    a.fcmp_d(9, 3); a.fcsel_d(9, 9, 3, "gt"); a.fsqrt_d(9, 9)
-    a.fcmp_d(11, 3); a.fcsel_d(11, 11, 3, "gt"); a.fsqrt_d(11, 11)
-
+    load_cd(a, 5, "u_qnan")
     load_scr_ptr(a, 4, SCR_SCALARS)
+    a.fsub_d(1, 15, 12)       # sum_diff - bic_pen
+
+    a.fcmp_d(9, 3); a.b_cond("le", "vg_iid_nan")
+    a.fsqrt_d(9, 9)
     a.fdiv_d(0, 15, 9); a.str_d(0, 4, SC_VUONG_RAW_IID)
-    a.fsub_d(1, 15, 12); a.fdiv_d(0, 1, 9); a.str_d(0, 4, SC_VUONG_BIC_IID)
+    a.fdiv_d(0, 1, 9);  a.str_d(0, 4, SC_VUONG_BIC_IID)
+    a.b("vg_chk_cl")
+    a.label("vg_iid_nan")
+    a.str_d(5, 4, SC_VUONG_RAW_IID)
+    a.str_d(5, 4, SC_VUONG_BIC_IID)
+
+    a.label("vg_chk_cl")
+    a.cmp_imm(21, 2); a.b_cond("lo", "vg_cl_nan")
+    a.fcmp_d(11, 3); a.b_cond("le", "vg_cl_nan")
+    a.fsqrt_d(11, 11)
     a.fdiv_d(0, 15, 11); a.str_d(0, 4, SC_VUONG_RAW_CL)
-    a.fdiv_d(0, 1, 11); a.str_d(0, 4, SC_VUONG_BIC_CL)
+    a.fdiv_d(0, 1, 11);  a.str_d(0, 4, SC_VUONG_BIC_CL)
+    a.b("vg_done")
+    a.label("vg_cl_nan")
+    a.str_d(5, 4, SC_VUONG_RAW_CL)
+    a.str_d(5, 4, SC_VUONG_BIC_CL)
+    a.label("vg_done")
 
     a.ldp_q(8, 9, SP, 96)
     a.ldp_q(10, 11, SP, 128)
@@ -539,6 +628,8 @@ def emit_vuong_and_bootstrap(a: Asm) -> None:
 
     # ---- run_bootstrap ----
     # Stratified-Cluster Rao-Wu Bootstrap (B replicates, SplitMix64) + percentile CIs
+    # Tracks exact boot_bnd_zt (count of retained draws where ZTNB2 ended at dispersion cap)
+    # and outputs NaN when B > 0 and (boot_ok < 2 or all strata are singletons).
     a.label("run_bootstrap")
     a.stp_x_pre(29, 30, SP, -128)
     a.stp_x(20, 21, SP, 16)
@@ -550,6 +641,8 @@ def emit_vuong_and_bootstrap(a: Asm) -> None:
 
     a.ldr_x(20, 19, WS_B)
     a.movz(21, 0)             # boot_ok = 0
+    load_scr_ptr(a, 4, SCR_SCALARS)
+    a.str_x(XZR, 4, SC_BOOT_BND_ZT)
     a.cbz(20, "rb_store_ok")
 
     a.ldr_x(22, 19, WS_SEED)  # rng state
@@ -628,11 +721,13 @@ def emit_vuong_and_bootstrap(a: Asm) -> None:
     a.b(ls)
     a.label(f"{ls}_end")
 
-    # Build wb[0..N-1] and wb_pos[0..N_pos-1]
+    # Build wb[0..N-1] and check positive-weight support on both y==0 (d8) and y>0 (d9)
     a.ldr_x(1, 19, WS_N)
     a.ldr_x(2, 19, WS_P_W)
     a.ldr_x(3, 19, WS_P_CL)
     a.ldr_x(4, 19, WS_P_WB)
+    a.ldr_x(7, 19, WS_P_Y_INT)
+    a.fmov_dx(8, XZR); a.fmov_dx(9, XZR)
     a.movz(5, 0)
     lwb = a.uid("rb_wb")
     a.label(lwb)
@@ -643,9 +738,18 @@ def emit_vuong_and_bootstrap(a: Asm) -> None:
     a.ldr_d_reg(1, 0, 6, shift3=True)
     a.fmul_d(0, 0, 1)
     a.str_d_reg(0, 4, 5, shift3=True)
+    a.ldr_w_reg(6, 7, 5, shift2=True)
+    a.cbz(6, f"{lwb}_z0")
+    a.fadd_d(9, 9, 0); a.b(f"{lwb}_nx")
+    a.label(f"{lwb}_z0")
+    a.fadd_d(8, 8, 0)
+    a.label(f"{lwb}_nx")
     a.add_imm(5, 5, 1)
     a.b(lwb)
     a.label(f"{lwb}_end")
+    # Skip draw if either class has zero effective weight!
+    a.fcmp_d0(8); a.b_cond("le", f"{lb}_next")
+    a.fcmp_d0(9); a.b_cond("le", f"{lb}_next")
 
     a.ldr_x(1, 19, WS_N_POS)
     a.ldr_x(2, 19, WS_P_POS_IDX)
@@ -684,10 +788,17 @@ def emit_vuong_and_bootstrap(a: Asm) -> None:
     a.movz(4, 40); a.adr(15, "CONST_BASE"); load_cd(a, 0, "c_1e_8")
     a.bl("fit_newton")
     a.and_reg(26, 26, 0)
+    a.mov(27, 2)              # bnd3 (active dispersion boundary on ZTNB2)
 
     a.cbz(26, f"{lb}_next")
 
-    # Combined Hurdle AME for bootstrap replicate
+    # Increment SC_BOOT_BND_ZT if ZTNB2 ended on dispersion cap
+    a.cbz(27, f"{lb}_nobnd")
+    load_scr_ptr(a, 4, SCR_SCALARS)
+    a.ldr_x(5, 4, SC_BOOT_BND_ZT); a.add_imm(5, 5, 1); a.str_x(5, 4, SC_BOOT_BND_ZT)
+    a.label(f"{lb}_nobnd")
+
+    # Combined Hurdle AME (exact discrete contrasts + combined age!) for bootstrap replicate
     a.ldr_x(0, 19, WS_P_WB)
     load_scr_ptr(a, 1, SCR_B_LG)
     load_scr_ptr(a, 2, SCR_B_ZT)
@@ -714,9 +825,28 @@ def emit_vuong_and_bootstrap(a: Asm) -> None:
     a.b(lb)
 
     # Summarize bootstrap draws -> boot_se, boot_ci_lo, boot_ci_hi
+    # If boot_ok < 2 OR all strata are singletons -> fill with NaN!
     a.label("rb_summary")
+    a.ldr_x(0, 19, WS_NON_SINGLETON_STRATA)
+    a.cbz(0, "rb_fill_nan")
     a.cmp_imm(21, 2)
-    a.b_cond("lo", "rb_store_ok")
+    a.b_cond("hs", "rb_do_sum")
+
+    a.label("rb_fill_nan")
+    a.adr(15, "CONST_BASE"); load_cd(a, 0, "u_qnan")
+    a.ldr_x(24, 19, WS_P_BOOT)
+    load_scr_ptr(a, 1, SCR_BOOT_SE)
+    load_scr_ptr(a, 2, SCR_BOOT_LO)
+    load_scr_ptr(a, 3, SCR_BOOT_HI)
+    a.movz(4, 0)
+    lfn = a.uid("rb_fn")
+    a.label(lfn); a.cmp_reg(4, 24); a.b_cond("hs", "rb_store_ok")
+    a.str_d_reg(0, 1, 4, shift3=True)
+    a.str_d_reg(0, 2, 4, shift3=True)
+    a.str_d_reg(0, 3, 4, shift3=True)
+    a.add_imm(4, 4, 1); a.b(lfn)
+
+    a.label("rb_do_sum")
 
     a.ldr_x(24, 19, WS_P_BOOT)
     a.ldr_x(25, 19, WS_P_DRAWS)
@@ -854,7 +984,75 @@ def emit_main(a: Asm) -> None:
     a.b_cond("lo", "err_in3")
     a.str_x(23, 19, WS_IN_SIZE)
 
-    # Private anonymous copy of input file (ZERO file-backed mmap TOCTOU!)
+    # Read 64-byte header FIRST into SCR_PROBE before allocating full file!
+    a.mov(0, 22); load_scr_ptr(a, 1, SCR_PROBE); a.movz(2, 64)
+    a.bl("read_all")
+    a.cbz(0, "hdr_parse")
+    a.b("err_in3")
+
+    a.label("err_in3")
+    a.mov(0, 22); a.movz(16, SYS_CLOSE); a.svc(0x80)
+    a.movz(0, 3); a.b("sys_exit")
+
+    a.label("err_in4")
+    a.mov(0, 22); a.movz(16, SYS_CLOSE); a.svc(0x80)
+    a.movz(0, 4); a.b("sys_exit")
+
+    # Parse and strictly validate 64-byte NBH1 header (reject reserved flag bits!)
+    a.label("hdr_parse")
+    load_scr_ptr(a, 24, SCR_PROBE)
+    a.ldr_x(0, 24, 0)
+    a.mov_imm64(1, NBH1_MAGIC)
+    a.cmp_reg(0, 1)
+    a.b_cond("ne", "err_in4")
+
+    a.ldr_x(1, 24, 8);  a.str_x(1, 19, WS_N)
+    a.ldr_x(2, 24, 16); a.str_x(2, 19, WS_K)
+    a.ldr_x(3, 24, 24); a.str_x(3, 19, WS_G)
+    a.ldr_x(4, 24, 32); a.str_x(4, 19, WS_S)
+    a.ldr_x(5, 24, 40); a.str_x(5, 19, WS_B)
+    a.ldr_x(6, 24, 48); a.str_x(6, 19, WS_SEED)
+    a.ldr_x(7, 24, 56); a.str_x(7, 19, WS_FLAGS)
+    # Reject any reserved flag bits (only flags in {0, 1, 2} allowed!)
+    a.cmp_imm(7, 2)
+    a.b_cond("hi", "err_in4")
+    a.mov(8, 7)               # mode = flags (0, 1, or 2)
+
+    # Validate header dimensions & expected fsize BEFORE allocating full file buffer!
+    a.cmp_imm(8, 2)
+    a.b_cond("ne", "chk_hdr_01_pre")
+    a.cbz(1, "err_in4")
+    a.mov_imm64(9, MAX_N); a.cmp_reg(1, 9); a.b_cond("hi", "err_in4")
+    # Mode 2 requires K=G=S=B=0
+    a.orr_reg(9, 2, 3); a.orr_reg(9, 9, 4); a.orr_reg(9, 9, 5)
+    a.cbnz(9, "err_in4")
+    a.lsl_imm(9, 1, 3); a.add_imm(9, 9, 64)
+    a.cmp_reg(23, 9); a.b_cond("ne", "err_in4")
+    a.b("read_body")
+
+    a.label("chk_hdr_01_pre")
+    a.cbz(1, "err_in4"); a.mov_imm64(9, MAX_N); a.cmp_reg(1, 9); a.b_cond("hi", "err_in4")
+    a.cbz(2, "err_in4"); a.cmp_imm(2, MAX_K); a.b_cond("hi", "err_in4")
+    a.cbz(3, "err_in4"); a.cmp_reg(3, 1); a.b_cond("hi", "err_in4")
+    a.cbz(4, "err_in4"); a.cmp_reg(4, 3); a.b_cond("hi", "err_in4")
+    a.movz(9, MAX_B); a.cmp_reg(5, 9); a.b_cond("hi", "err_in4")
+
+    # Expected size = 64 + 20*N + 4*G + 8*K*N + (mode==1 ? (3*K+2)*8 : 0)
+    a.movz(9, 20); a.mul(10, 1, 9)
+    a.add_imm(10, 10, 64)
+    a.add_reg(10, 10, 3, lsl=2)
+    a.mul(11, 2, 1)
+    a.add_reg(10, 10, 11, lsl=3)
+    a.cmp_imm(8, 1)
+    a.b_cond("ne", "chk_sz_pre")
+    a.movz(12, 3); a.mul(12, 2, 12); a.add_imm(12, 12, 2)
+    a.add_reg(10, 10, 12, lsl=3)
+    a.label("chk_sz_pre")
+    a.cmp_reg(23, 10)
+    a.b_cond("ne", "err_in3")
+
+    # Private anonymous copy of validated input file (ZERO file-backed mmap TOCTOU!)
+    a.label("read_body")
     a.mov(0, 23)
     a.bl("mmap_anon")
     a.cbnz(0, "raw_ok")
@@ -864,42 +1062,23 @@ def emit_main(a: Asm) -> None:
     a.label("raw_ok")
     a.mov(24, 0)
     a.str_x(24, 19, WS_RAW_PTR)
-    a.mov(0, 22); a.mov(1, 24); a.mov(2, 23)
+    # Copy 64-byte header from SCR_PROBE into raw_buf[0..63]
+    a.mov(0, 24); load_scr_ptr(a, 1, SCR_PROBE); a.movz(2, 8); a.bl("memcpy_u64")
+    # Read remaining fsize - 64 bytes into raw_buf + 64
+    a.mov(0, 22); a.add_imm(1, 24, 64); a.sub_imm(2, 23, 64)
     a.bl("read_all")
     a.mov(25, 0)
     a.mov(0, 22); a.movz(16, SYS_CLOSE); a.svc(0x80)
-    a.cbz(25, "hdr_parse")
+    a.cbz(25, "dispatch_mode")
     a.movz(0, 3); a.b("sys_exit")
 
-    a.label("err_in3")
-    a.mov(0, 22); a.movz(16, SYS_CLOSE); a.svc(0x80)
-    a.movz(0, 3); a.b("sys_exit")
-
-    # Parse 64-byte NBH1 header
-    a.label("hdr_parse")
-    a.ldr_x(0, 24, 0)
-    a.mov_imm64(1, NBH1_MAGIC)
-    a.cmp_reg(0, 1)
-    a.b_cond("ne", "err4")
-
-    a.ldr_x(1, 24, 8);  a.str_x(1, 19, WS_N)
-    a.ldr_x(2, 24, 16); a.str_x(2, 19, WS_K)
-    a.ldr_x(3, 24, 24); a.str_x(3, 19, WS_G)
-    a.ldr_x(4, 24, 32); a.str_x(4, 19, WS_S)
-    a.ldr_x(5, 24, 40); a.str_x(5, 19, WS_B)
-    a.ldr_x(6, 24, 48); a.str_x(6, 19, WS_SEED)
-    a.ldr_x(7, 24, 56); a.str_x(7, 19, WS_FLAGS)
-    a.and_lowbits(8, 7, 4)    # mode = flags & 0xF
-    a.cmp_imm(8, 2)
-    a.b_cond("hi", "err4")
+    a.label("dispatch_mode")
+    a.ldr_x(1, 19, WS_N); a.ldr_x(2, 19, WS_K); a.ldr_x(3, 19, WS_G)
+    a.ldr_x(4, 19, WS_S); a.ldr_x(5, 19, WS_B); a.ldr_x(8, 19, WS_FLAGS)
 
     # ---- MODE 2: Transcendental ULP probe directly on shipped exp_2d / ln_2d ----
     a.cmp_imm(8, 2)
     a.b_cond("ne", "check_hdr_01")
-    a.cbz(1, "err4")
-    a.mov_imm64(9, MAX_N); a.cmp_reg(1, 9); a.b_cond("hi", "err4")
-    a.lsl_imm(9, 1, 3); a.add_imm(9, 9, 64)
-    a.cmp_reg(23, 9); a.b_cond("ne", "err4")
 
     # Allocate output buffer 64 + 16*N
     a.lsl_imm(25, 1, 4); a.add_imm(25, 25, 64)
@@ -948,27 +1127,8 @@ def emit_main(a: Asm) -> None:
     a.mov(0, 26); a.mov(1, 25); a.bl("write_output_safe")
     a.b("sys_exit")
 
-    # ---- MODE 0 / 1 Header & Size Validation ----
+    # ---- MODE 0 / 1 Input Pointers ----
     a.label("check_hdr_01")
-    a.cbz(1, "err4"); a.mov_imm64(9, MAX_N); a.cmp_reg(1, 9); a.b_cond("hi", "err4")
-    a.cbz(2, "err4"); a.cmp_imm(2, MAX_K); a.b_cond("hi", "err4")
-    a.cbz(3, "err4"); a.cmp_reg(3, 1); a.b_cond("hi", "err4")
-    a.cbz(4, "err4"); a.cmp_reg(4, 3); a.b_cond("hi", "err4")
-    a.movz(9, MAX_B); a.cmp_reg(5, 9); a.b_cond("hi", "err4")
-
-    # Expected size = 64 + 20*N + 4*G + 8*K*N + (mode==1 ? (3*K+2)*8 : 0)
-    a.movz(9, 20); a.mul(10, 1, 9)
-    a.add_imm(10, 10, 64)
-    a.add_reg(10, 10, 3, lsl=2)
-    a.mul(11, 2, 1)
-    a.add_reg(10, 10, 11, lsl=3)
-    a.cmp_imm(8, 1)
-    a.b_cond("ne", "chk_sz")
-    a.movz(12, 3); a.mul(12, 2, 12); a.add_imm(12, 12, 2)
-    a.add_reg(10, 10, 12, lsl=3)
-    a.label("chk_sz")
-    a.cmp_reg(23, 10)
-    a.b_cond("ne", "err3")
 
     # Input data pointers in raw_buf (x24)
     # y_in = x24+64, w_in = y_in+8N, cl_in = w_in+8N, st_in = cl_in+4N, X_in = st_in+4G
@@ -1089,7 +1249,11 @@ def emit_main(a: Asm) -> None:
     a.ldr_x(14, 19, WS_N_POS_PAD); a.lsl_imm(15, 14, 3)  # Npos_p * 8
     a.lsl_imm(16, 14, 2)                                  # Npos_p * 4
 
-    for off in (WS_P_Y, WS_P_W, WS_P_Z_BIN, WS_P_ETA, WS_P_D_ETA, WS_P_D_DELTA, WS_P_D2_EE, WS_P_D2_ED, WS_P_WB, WS_P_DIFF):
+    for off in (
+        WS_P_Y, WS_P_W, WS_P_Z_BIN, WS_P_ETA, WS_P_D_ETA, WS_P_D_DELTA,
+        WS_P_D2_EE, WS_P_D2_ED, WS_P_WB, WS_P_DIFF,
+        WS_P_TMP_EG0, WS_P_TMP_EZ0, WS_P_TMP_P0, WS_P_TMP_M0,
+    ):
         bump(off, 12)
     for off in (WS_P_Y_INT, WS_P_CL):
         bump(off, 13)
@@ -1129,7 +1293,8 @@ def emit_main(a: Asm) -> None:
     # Convert stored offsets into pointers by adding arena base (x0)
     all_ptrs = [
         WS_P_Y, WS_P_W, WS_P_Z_BIN, WS_P_ETA, WS_P_D_ETA, WS_P_D_DELTA, WS_P_D2_EE, WS_P_D2_ED,
-        WS_P_WB, WS_P_DIFF, WS_P_Y_INT, WS_P_CL, WS_P_Y_POS, WS_P_W_POS, WS_P_WB_POS,
+        WS_P_WB, WS_P_DIFF, WS_P_TMP_EG0, WS_P_TMP_EZ0, WS_P_TMP_P0, WS_P_TMP_M0,
+        WS_P_Y_INT, WS_P_CL, WS_P_Y_POS, WS_P_W_POS, WS_P_WB_POS,
         WS_P_Y_POS_INT, WS_P_CL_POS, WS_P_POS_IDX, WS_P_X_COL, WS_P_X_POS_COL,
         WS_P_LFACT, WS_P_A0, WS_P_A1, WS_P_A2, WS_P_ST, WS_P_ST_CLS, WS_P_MULT, WS_P_DG,
         WS_P_ACTIVE, WS_P_SG, WS_P_ST_OFF, WS_P_DRAWS, WS_P_COL_SORT, WS_P_OUT_BUF,
@@ -1262,6 +1427,31 @@ def emit_main(a: Asm) -> None:
     a.add_imm(0, 0, 1); a.b(lsc3)
     a.label(f"{lsc3}_end")
 
+    # Scan strata for singleton presence & count non-singleton strata
+    a.movz(2, 0)              # has_singleton = 0
+    a.movz(3, 0)              # non_singleton_strata = 0
+    a.movz(0, 0)
+    lsc4 = a.uid("csr4")
+    a.label(lsc4)
+    a.cmp_reg(0, 21); a.b_cond("hs", f"{lsc4}_end")
+    a.ldr_w_reg(4, 23, 0, shift2=True)
+    a.add_imm(5, 0, 1); a.ldr_w_reg(5, 23, 5, shift2=True)
+    a.sub_reg(4, 5, 4)        # ns
+    a.cmp_imm(4, 1)
+    a.b_cond("hi", f"{lsc4}_ns2")
+    a.cbz(4, f"{lsc4}_nx")
+    a.movz(2, 1); a.b(f"{lsc4}_nx")
+    a.label(f"{lsc4}_ns2")
+    a.add_imm(3, 3, 1)
+    a.label(f"{lsc4}_nx")
+    a.add_imm(0, 0, 1); a.b(lsc4)
+    a.label(f"{lsc4}_end")
+    a.str_x(2, 19, WS_HAS_SINGLETON)
+    a.str_x(3, 19, WS_NON_SINGLETON_STRATA)
+
+    # Detect covariate schema (const, binary/factor groups, quadratic pairs) on X_col
+    a.bl("detect_feature_schema")
+
     # ================================================================
     # START COMPUTE TIMER (identical boundary to C baselines!)
     # ================================================================
@@ -1289,7 +1479,7 @@ def emit_main(a: Asm) -> None:
     a.movz(0, 0); a.mov(1, 20); load_scr_ptr(a, 2, SCR_BETA_POIS); a.ldr_x(3, 19, WS_P_W)
     a.movz(4, 60); a.adr(15, "CONST_BASE"); load_cd(a, 0, "c_1e_10")
     a.bl("fit_newton")
-    load_scr_ptr(a, 5, SCR_SCALARS); a.str_d(0, 5, SC_LL_POIS)
+    load_scr_ptr(a, 5, SCR_SCALARS); a.str_d(0, 5, SC_LL_POIS); a.str_x(0, 5, SC_CONV_POIS)
 
     # 2. NB2 MLE (warm-start from beta_pois, delta=0.0)
     load_scr_ptr(a, 0, SCR_THETA_NB2); load_scr_ptr(a, 1, SCR_BETA_POIS); a.mov(2, 20); a.bl("memcpy_u64")
@@ -1361,30 +1551,12 @@ def emit_main(a: Asm) -> None:
     a.ldr_x(4, 19, WS_P_D_DELTA); a.ldr_x(5, 19, WS_P_CL_POS); load_scr_ptr(a, 6, SCR_NEGH); load_scr_ptr(a, 7, SCR_SE_ZT)
     a.bl("compute_cluster_se"); a.cbnz(0, "err8")
 
-    # 5. NB2 mean_ey & AMEs
-    a.ldr_x(0, 19, WS_N_PAD); a.ldr_x(1, 19, WS_K); a.ldr_x(2, 19, WS_P_X_COL)
-    load_scr_ptr(a, 3, SCR_THETA_NB2); a.ldr_x(4, 19, WS_P_ETA)
-    a.bl("compute_eta_neon")
-    a.eor_16b(8, 8, 8)
-    a.ldr_x(22, 19, WS_N_PAD); a.movz(23, 0)
-    lmn = a.uid("m_nb2")
-    a.label(lmn)
-    a.cmp_reg(23, 22); a.b_cond("hs", f"{lmn}_e")
-    a.ldr_x(2, 19, WS_P_ETA); a.add_reg(2, 2, 23, lsl=3); a.ldr_q(0, 2, 0)
-    a.bl("exp_2d")
-    a.ldr_x(2, 19, WS_P_W); a.add_reg(2, 2, 23, lsl=3); a.ldr_q(1, 2, 0)
-    a.fmla_2d(8, 1, 0)
-    a.add_imm(23, 23, 2); a.b(lmn)
-    a.label(f"{lmn}_e")
-    a.faddp_d(8, 8)
-    a.ldr_d(1, 19, WS_SUM_W); a.fdiv_d(8, 8, 1)
-    load_scr_ptr(a, 5, SCR_SCALARS); a.str_d(8, 5, SC_MEAN_EY_NB2)
-    load_scr_ptr(a, 3, SCR_THETA_NB2); load_scr_ptr(a, 4, SCR_AME_NB2)
-    a.movz(6, 0)
-    lan = a.uid("ame_nb")
-    a.label(lan); a.cmp_reg(6, 20); a.b_cond("hs", f"{lan}_e")
-    a.ldr_d_reg(0, 3, 6, shift3=True); a.fmul_d(0, 0, 8); a.str_d_reg(0, 4, 6, shift3=True)
-    a.add_imm(6, 6, 1); a.b(lan); a.label(f"{lan}_e")
+    # 5. NB2 mean_ey & AMEs (exact discrete contrasts + quadratic chain rule)
+    a.ldr_x(0, 19, WS_P_W)
+    load_scr_ptr(a, 1, SCR_THETA_NB2)
+    load_scr_ptr(a, 2, SCR_AME_NB2)
+    a.bl("compute_nb2_ames")
+    load_scr_ptr(a, 5, SCR_SCALARS); a.str_d(0, 5, SC_MEAN_EY_NB2)
 
     # 6. Hurdle AMEs & Vuong & Bootstrap
     a.ldr_x(0, 19, WS_P_W)
@@ -1444,17 +1616,25 @@ def emit_main(a: Asm) -> None:
         a.mov(0, 24); load_scr_ptr(a, 1, scr_off); a.mov(2, cnt_reg); a.bl("memcpy_u64")
         a.add_reg(24, 24, cnt_reg, lsl=3)
 
-    # Assemble status_flags
+    # Assemble status_flags:
+    # bits 0..2: conv_nb2, conv_lg, conv_zt
+    # bits 3..4: bnd_nb2, bnd_zt (active at final solution)
+    # bit 5: conv_pois; bit 6: has_singleton_strata
+    # bits 8..31: it_nb2, it_lg, it_zt (8 bits each)
+    # bits 32..47: boot_ok (16 bits); bits 48..63: boot_bnd_zt (16 bits)
     a.movz(0, 0)
     a.ldr_x(1, 25, SC_CONV_NB2); a.cbz(1, "sf1"); a.movz(2, 1);  a.orr_reg(0, 0, 2); a.label("sf1")
     a.ldr_x(1, 25, SC_CONV_LG);  a.cbz(1, "sf2"); a.movz(2, 2);  a.orr_reg(0, 0, 2); a.label("sf2")
     a.ldr_x(1, 25, SC_CONV_ZT);  a.cbz(1, "sf3"); a.movz(2, 4);  a.orr_reg(0, 0, 2); a.label("sf3")
     a.ldr_x(1, 25, SC_BND_NB2);  a.cbz(1, "sf4"); a.movz(2, 8);  a.orr_reg(0, 0, 2); a.label("sf4")
     a.ldr_x(1, 25, SC_BND_ZT);   a.cbz(1, "sf5"); a.movz(2, 16); a.orr_reg(0, 0, 2); a.label("sf5")
+    a.ldr_x(1, 25, SC_CONV_POIS); a.cbz(1, "sf6"); a.movz(2, 32); a.orr_reg(0, 0, 2); a.label("sf6")
+    a.ldr_x(1, 19, WS_HAS_SINGLETON); a.cbz(1, "sf7"); a.movz(2, 64); a.orr_reg(0, 0, 2); a.label("sf7")
     a.ldr_x(1, 25, SC_IT_NB2); a.and_lowbits(1, 1, 8); a.lsl_imm(1, 1, 8);  a.orr_reg(0, 0, 1)
     a.ldr_x(1, 25, SC_IT_LG);  a.and_lowbits(1, 1, 8); a.lsl_imm(1, 1, 16); a.orr_reg(0, 0, 1)
     a.ldr_x(1, 25, SC_IT_ZT);  a.and_lowbits(1, 1, 8); a.lsl_imm(1, 1, 24); a.orr_reg(0, 0, 1)
     a.ldr_x(1, 25, SC_BOOT_OK); a.and_lowbits(1, 1, 16); a.lsl_imm(1, 1, 32); a.orr_reg(0, 0, 1)
+    a.ldr_x(1, 25, SC_BOOT_BND_ZT); a.and_lowbits(1, 1, 16); a.lsl_imm(1, 1, 48); a.orr_reg(0, 0, 1)
     a.str_x(0, 19, WS_STATUS)
     a.b("finish_compute")
 
@@ -1489,15 +1669,48 @@ def emit_main(a: Asm) -> None:
     a.label("finish_compute")
     a.mrs_cntvct(0); a.str_x(0, 19, WS_T_END)
 
-    # Strict output finiteness guard (reject NaN & ±Inf -> exit 7!)
+    # Strict output finiteness guard:
+    # - Always reject ±Inf everywhere (exit 7)
+    # - Reject NaN everywhere in mode 1, and in all core MLE/LL/AME slots in mode 0 (exit 7)
+    # - Permit intentional NaN ONLY in degenerate design uncertainty slots:
+    #   vuong [11..14], se_nb2 [24+2K+1 .. 24+3K+2), se_lg [24+5K+2 .. 24+6K+2),
+    #   se_zt [24+7K+3 .. 24+8K+4), and boot_* [24+11K+4 .. 24+23K+10)
     a.ldr_x(1, 19, WS_P_OUT_BUF); a.add_imm(1, 1, 64)
     a.ldr_x(2, 19, WS_OUT_DOUBLES)
+    a.ldr_x(8, 19, WS_FLAGS)
+    a.ldr_x(9, 19, WS_K)
     a.movz(3, 0)
     lf_o = a.uid("fin_o")
     a.label(lf_o)
     a.cmp_reg(3, 2); a.b_cond("hs", "write_hdr")
     a.ldr_x_reg(4, 1, 3, shift3=True)
-    a.ubfx(5, 4, 52, 11); a.cmp_imm(5, 0x7FF); a.b_cond("eq", "err7")
+    a.ubfx(5, 4, 52, 11); a.cmp_imm(5, 0x7FF); a.b_cond("ne", f"{lf_o}_nx")
+    # Exponent is 0x7FF -> Inf if mantissa == 0, NaN if mantissa != 0
+    a.and_lowbits(6, 4, 52); a.cbz(6, "err7")  # ±Inf always -> exit 7!
+    a.cbnz(8, "err7")                          # mode != 0 -> NaN always exit 7!
+    # Check if index x3 is in an allowed degenerate-uncertainty NaN range:
+    # 1) Vuong: 11 <= i < 15
+    a.cmp_imm(3, 11); a.b_cond("lo", "err7")
+    a.cmp_imm(3, 15); a.b_cond("lo", f"{lf_o}_nx")
+    # 2) se_nb2: 25 + 2K <= i < 26 + 3K
+    a.lsl_imm(6, 9, 1); a.add_imm(6, 6, 25)
+    a.cmp_reg(3, 6); a.b_cond("lo", "err7")
+    a.add_reg(6, 6, 9); a.add_imm(6, 6, 1)
+    a.cmp_reg(3, 6); a.b_cond("lo", f"{lf_o}_nx")
+    # 3) se_lg: 26 + 5K <= i < 26 + 6K
+    a.add_reg(6, 6, 9); a.add_reg(6, 6, 9)
+    a.cmp_reg(3, 6); a.b_cond("lo", "err7")
+    a.add_reg(6, 6, 9)
+    a.cmp_reg(3, 6); a.b_cond("lo", f"{lf_o}_nx")
+    # 4) se_zt: 27 + 7K <= i < 28 + 8K
+    a.add_reg(6, 6, 9); a.add_imm(6, 6, 1)
+    a.cmp_reg(3, 6); a.b_cond("lo", "err7")
+    a.add_reg(6, 6, 9); a.add_imm(6, 6, 1)
+    a.cmp_reg(3, 6); a.b_cond("lo", f"{lf_o}_nx")
+    # 5) boot_se / boot_ci_lo / boot_ci_hi: 28 + 11K <= i < out_doubles
+    a.add_reg(6, 6, 9); a.add_reg(6, 6, 9); a.add_reg(6, 6, 9)
+    a.cmp_reg(3, 6); a.b_cond("lo", "err7")
+    a.label(f"{lf_o}_nx")
     a.add_imm(3, 3, 1); a.b(lf_o)
 
     a.label("write_hdr")
@@ -1530,9 +1743,9 @@ def build(out_path: Path) -> None:
     emit_vuong_and_bootstrap(a)
     emit_all_kernels(a)
 
-    code_bytes, rodata_bytes, _ = a.finalize()
+    code_bytes, rodata_bytes, const_off = a.finalize()
     entry_off = a.labels["_main"]
-    write_macho_arm64(out_path, code_bytes, rodata_bytes, entry_offset=entry_off)
+    write_macho_arm64(out_path, code_bytes, rodata_bytes, entry_offset=entry_off, const_offset=const_off)
     subprocess.run(["codesign", "-s", "-", "--force", str(out_path)], check=True)
     size = out_path.stat().st_size
     print(

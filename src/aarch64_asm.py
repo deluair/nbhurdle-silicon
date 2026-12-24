@@ -214,6 +214,12 @@ class Asm:
     def udiv(self, rd: int, rn: int, rm: int) -> None:
         self.emit(0x9AC00800 | (_gp(rm) << 16) | (_gp(rn) << 5) | _gp(rd))
 
+    def lslv(self, rd: int, rn: int, rm: int) -> None:
+        self.emit(0x9AC02000 | (_gp(rm) << 16) | (_gp(rn) << 5) | _gp(rd))
+
+    def lsrv(self, rd: int, rn: int, rm: int) -> None:
+        self.emit(0x9AC02400 | (_gp(rm) << 16) | (_gp(rn) << 5) | _gp(rd))
+
     def and_reg(self, rd: int, rn: int, rm: int) -> None:
         self.emit(0x8A000000 | (_gp(rm) << 16) | (_gp(rn) << 5) | _gp(rd))
 
@@ -675,8 +681,14 @@ class Asm:
         return code_bytes, bytes(pad_len) + bytes(self.consts), const_off
 
 
-def write_macho_arm64(path: Path, code_bytes: bytes, rodata_bytes: bytes, entry_offset: int = 0) -> None:
-    """Emit a self-contained arm64 Mach-O executable with zero libc/libm imports."""
+def write_macho_arm64(
+    path: Path,
+    code_bytes: bytes,
+    rodata_bytes: bytes,
+    entry_offset: int = 0,
+    const_offset: int | None = None,
+) -> None:
+    """Emit a self-contained arm64 Mach-O executable with zero imported symbols."""
     PAGE = 0x4000
     code_file_off = 0x1000
     payload = code_bytes + rodata_bytes
@@ -684,6 +696,11 @@ def write_macho_arm64(path: Path, code_bytes: bytes, rodata_bytes: bytes, entry_
     text_seg_size = (text_end + PAGE - 1) & ~(PAGE - 1)
     if text_seg_size > 0xC000:
         raise ValueError(f"__TEXT segment too large ({text_seg_size} B); keep binary <= 65536 B")
+
+    if const_offset is None:
+        const_offset = len(code_bytes)
+    pad_len = const_offset - len(code_bytes)
+    const_real_size = len(rodata_bytes) - pad_len
 
     dylinker_name = b"/usr/lib/dyld\x00"
     dylinker_len = (12 + len(dylinker_name) + 7) & ~7
@@ -725,9 +742,9 @@ def write_macho_arm64(path: Path, code_bytes: bytes, rodata_bytes: bytes, entry_
         "<16s16sQQIIIIIIII",
         b"__const",
         b"__TEXT",
-        0x100000000 + code_file_off + len(code_bytes),
-        len(rodata_bytes),
-        code_file_off + len(code_bytes),
+        0x100000000 + code_file_off + const_offset,
+        const_real_size,
+        code_file_off + const_offset,
         4,
         0,
         0,

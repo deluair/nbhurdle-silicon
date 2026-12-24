@@ -6,140 +6,152 @@
 
 **Raw Apple Silicon ARM64+NEON Negative Binomial (NB2) & Logit–Zero-Truncated-NB2 Hurdle Engine for Healthcare Utilization Count Data**
 
-A standalone **33,168-byte** (`32.4 KiB`) raw Python-emitted AArch64+NEON Mach-O executable (`dist/nbhurdle_arm64`) with **zero `libc`/`libm` imports** (pure Darwin ARM64 syscalls via `SVC #0x80`), estimating survey-weighted **Poisson**, **NB2 (`Stata nbreg`)**, and **Two-Part Logit–ZTNB2 Hurdle (`R pscl::hurdle`)** count models with **PSU-clustered Liang–Zeger sandwich SEs**, **extensive/intensive margin AME decompositions**, **cluster-robust Vuong tests**, and **B = 500 stratified-cluster Rao–Wu bootstrap refits** on the real **AHRQ MEPS 2024 Full-Year Consolidated PUF (`HC-256`)**.
+A standalone **33,168-byte** (`32.4 KiB`) raw Python-emitted AArch64+NEON Mach-O executable (`dist/nbhurdle_arm64`) with **0 imported symbols (`nm -u` empty; links `/usr/lib/libSystem.B.dylib` only as required by Darwin `dyld` and invokes Darwin ARM64 syscalls directly via `SVC #0x80`)**. Estimates survey-weighted **Poisson**, **NB2 (`Stata nbreg`)**, and **Two-Part Logit–ZTNB2 Hurdle (`R pscl::hurdle`)** count models with **stratified within-stratum centered Taylor-linearization PSU sandwich SEs**, **exact discrete counterfactual contrasts (`E[Y|d=1] - E[Y|d=0]`) for binary/factor covariates**, **chain-rule combined Age derivatives**, **descriptive cluster-robust Vuong comparisons**, and **B = 500 stratified-cluster Rao–Wu bootstrap refits** on the real **AHRQ MEPS 2024 Full-Year Consolidated PUF (`HC-256`)**.
 
 ---
 
-## Performance Summary (Apple M4, macOS 27.3.1)
+## Performance Summary (Apple M5 Max, macOS 27.3.1)
 
-Every benchmark runs the **exact same algorithm, input binary (`NBH1`), and `CNTVCT_EL0` compute-timer boundaries** (Poisson MLE + NB2 MLE + Binary Logit MLE + ZTNB2 MLE + 3× PSU-clustered sandwich SEs + combined AMEs + cluster Vuong + **B = 500 Rao–Wu stratified-cluster bootstrap refits** = **1,504 converged nonlinear MLEs per run** on `N = 14,908`, `K = 12`, `G = 264` PSUs across `S = 105` strata). Interleaved across 5 repetitions after 1 warmup (`CNTFRQ_EL0 = 1,000,000,000 Hz`).
+Every native engine runs the **exact same algorithm, input binary (`NBH1`), pre-allocated workspace outside the timer, and `CNTVCT_EL0` compute-timer boundaries** (Poisson MLE + NB2 MLE + Binary Logit MLE + ZTNB2 MLE + 3× stratified PSU Taylor SEs + exact discrete contrasts + cluster Vuong + **B = 500 Rao–Wu stratified-cluster bootstrap refits** on `N = 14,908`, `K = 12`, `G = 264` PSUs across `S = 105` strata). Native timings are medians over **4 balanced Latin-square interleaved repetitions** after 1 warmup (`CNTFRQ_EL0 = 1,000,000,000 Hz`). Python/SciPy runs in an isolated subprocess with BLAS threads pinned to 1 (`OPENBLAS_NUM_THREADS=1`, `VECLIB_MAXIMUM_THREADS=1`, `n = 1` warmed).
 
 <p align="center">
-  <img src="assets/nbhurdle_benchmark.png" alt="Benchmark and MEPS 2024 Hurdle AME Decomposition" width="100%" />
+  <img src="assets/nbhurdle_benchmark.png" alt="Linear Benchmark and MEPS 2024 Exact Discrete Contrasts" width="100%" />
 </p>
 
-### Interleaved Timing Receipts (Median over 5 Interleaved Reps; Full Unextrapolated B = 500 Bootstrap)
+### Fair Matched Timing Receipts (Native: Median of 4 Balanced Interleaved Reps; Python: `n = 1` Warmed, 1-Thread BLAS)
 
-| Outcome (`MEPS 2024 HC-256`) | ARM64+NEON Kernel (`32.4 KiB`, 0 imports) | Fair NEON-C (`-O3 -mcpu=native`) | Scalar-C (`-O3 -fno-vec`) | Python / SciPy (`NumPy + gammaln`) | ARM64 vs NEON-C | ARM64 vs Scalar-C | ARM64 vs Python |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| **Office Visits (`OBTOTV24`)** | **1,407.1 ms** *(wall 1,412.2 ms)* | 3,456.2 ms | 9,883.9 ms | 28,907.9 ms | **2.46×** | **7.02×** | **20.5×** |
-| **ER Visits (`ERTOT24`)** | **1,183.7 ms** *(wall 1,188.3 ms)* | 2,824.2 ms | 8,234.1 ms | 23,861.5 ms | **2.39×** | **6.96×** | **20.2×** |
+| Outcome (`MEPS 2024 HC-256`) | ARM64+NEON (`32.4 KiB`, 0 imports) | Matched NEON-C (`-O3 -mcpu=native`) | Auto-Vec C (`-O3 -mcpu=native`) | Scalar-C (`-O3 -fno-vec`) | Python / SciPy (`n=1` warmed) | ARM64 vs Matched NEON-C | ARM64 vs Auto-Vec C | ARM64 vs Scalar-C | ARM64 vs Python |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Office Visits (`OBTOTV24`)** | **2,082.9 ms** *(wall 2,088.5 ms)* | 2,055.4 ms | 6,945.0 ms | 9,793.1 ms | 13,933.2 ms *(500/500 ok, 0 capped)* | **0.99×** | **3.33×** | **4.70×** | **6.7×** |
+| **ER Visits (`ERTOT24`)** | **1,872.1 ms** *(wall 1,877.8 ms)* | 1,844.8 ms | 5,981.3 ms | 8,332.3 ms | 10,910.8 ms *(500/500 ok, 69 capped)* | **0.99×** | **3.20×** | **4.45×** | **5.8×** |
 
-### Why Raw ARM64+NEON Beats Fair `-O3 -mcpu=native` NEON-C Cleanly
-1. **Zero-Gamma Integer-Count Prefix Tables (`A0 - lfact`, `A1`, `A2`):** For integer visit counts $y_i \in \{0, 1, \dots, Y_{\max}\}$ and dispersion $\alpha = e^\delta$, the NB2 gamma ratios collapse to finite elementary sums $\sum_{j=0}^{y_i-1} \ln(1 + \alpha j)$, $\sum \frac{\alpha j}{1+\alpha j}$, and $\sum \frac{\alpha j}{(1+\alpha j)^2}$ — zero `lgamma`/`digamma`/`trigamma` library calls, zero $\alpha \to 0$ cancellation, and $O(Y_{\max})$ L1-resident table construction (shared fairly across ARM64, NEON-C, and Scalar-C).
-2. **16-Accumulator (`v16..v31`) `4×4` Register-Blocked Symmetric Gram Kernel (`gram_4x4_neon`):** Computes $X^T \operatorname{diag}(h) X$ in `4×4` tiles (`2×`-unrolled `LDP Q` streaming, 16 independent FP64 NEON accumulators, zero spills, 32 `FMLA.2D` per 18 loads on off-diagonal tiles), cutting memory passes over the Hessian weight vector from $K(K+1)/2 = 78$ passes (in NEON-C) down to just **6 tile passes**.
-3. **4-Wide Interleaved `exp_4d` & `log1p_4d` with Hoisted Estrin Constants:** Runs 2 `Q` registers (4 FP64 lanes) in lockstep through degree-13 (`exp`) and degree-9 (`ln` via $z=(m-1)/(m+1)$) Estrin polynomial trees with zero nested stack spills, saturating all 4 Apple M4 FP64 NEON pipelines.
-4. **Single-Pass `4-Q` (`8`-Double) `LDP Q` Streaming `compute_eta_neon` + `8`-Accumulator `dot4_cols_neon`:** Eliminates $K-1$ redundant read/write passes over $\eta = X\beta$ and reads gradient weight vectors $4\times$ fewer times.
+### Shared High-Throughput Architecture (1:1 Parity Between Raw ARM64 and Matched NEON-C)
+When `baselines/c/nbhurdle_c_simd.c` implements the **exact same** optimizations as `dist/nbhurdle_arm64` (zero artificial handicap), the hand-emitted `32.4 KiB` zero-import Mach-O executable and `-O3 -mcpu=native` Clang NEON-C achieve virtual **1:1 throughput parity (`0.99×` office, `0.99×` ER)** while outrunning Clang auto-vectorized scalar C by **3.33× / 3.20×** and unvectorized Scalar-C by **4.70× / 4.45×**:
+1. **Zero-Gamma Integer-Count Prefix Tables (`A0 - lfact`, `A1`, `A2`) + O(1) Stirling Fallback:** For integer counts $y_i \le 4096$, NB2 gamma ratios collapse to finite L1-resident sums $\sum_{j=0}^{y_i-1} \ln(1+\alpha j) - \ln(y_i!)$; for $y_i > 4096$ (up to $10^7$), Poisson uses an exact $O(1)$ Stirling series (0 ULP vs `scipy.special.gammaln`) and NB2/ZTNB2 use cancellation-free $\sum \ln((1+\alpha j)/(j+1))$.
+2. **16-Accumulator `4×4` Register-Blocked Symmetric Gram Kernel (`gram_4x4_neon`):** Computes $X^T \operatorname{diag}(h) X$ in `4×4` tiles (`2×`-unrolled streaming), reducing Hessian passes from $K(K+1)/2 = 78$ to **6 tile passes**.
+3. **4-Wide Interleaved `exp_4d` & `log1p_4d`:** Processes 4 FP64 lanes in lockstep through degree-13 (`exp`) and odd-power $z^{19}$ ($z=(m-1)/(m+1)$ with 9 correction terms for `ln`) Estrin trees, plus single-pass 8-double `compute_eta` and fused 4-column `dot4_cols`.
 
 ---
 
 ## Empirical Application: Real AHRQ MEPS 2024 Healthcare Utilization (`HC-256`)
 
-All data are drawn directly from the official **AHRQ Medical Expenditure Panel Survey (MEPS) 2024 Full-Year Consolidated Data File (`HC-256`)**, pinned by SHA-256 in [`data/manifest.json`](data/manifest.json):
-- **Analytic Sample:** `N = 14,908` U.S. adults (`AGE24X >= 18`, positive survey weight `PERWT24F > 0`, complete perceived health `RTHLTH53` and Census region `REGION24`) across **`105` variance strata (`VARSTR`)**, **`264` PSUs (`VARSTR × VARPSU`)**, and **`8,944` households (`DUID`)**, weighted by normalized `PERWT24F`.
+All data come directly from the official **AHRQ Medical Expenditure Panel Survey (MEPS) 2024 Full-Year Consolidated Data File (`HC-256`)**, pinned by SHA-256 in [`data/manifest.json`](data/manifest.json) (subject to the [AHRQ HC-256 Data Use Agreement, Section A](https://meps.ahrq.gov/data_stats/download_data/pufs/h256/h256doc.shtml)):
+- **Complete Sample Flow:** `19,140` raw MEPS 2024 persons $\to$ `-3,811` under age 18 (`AGE24X < 18`; note `AGE24X` is top-coded at `85`) $\to$ `-354` zero/non-positive survey weight (`PERWT24F <= 0`) $\to$ `-67` `RTHLTH53` reserve codes (`-1`: 48, `-8`: 14, `-7`: 5; representing `1.08M` U.S. adults with weighted mean `0.575` ER visits/yr vs `0.211` in the kept sample) $\to$ `0` `REGION24` exclusions $\to$ **`N = 14,908`** positive-weight complete-case adults across **`105` variance strata (`VARSTR`)**, **`264` PSUs (`VARSTR × VARPSU`)**, and **`8,944` dwelling units (`DUID`)**, with Kish effective sample size **`N_eff ≈ 10,560`** before PSU clustering.
+- **Chronic-Condition Reserve-Code Audit & Sensitivity:** Among the `14,908` retained adults, `101` have a negative reserve code on at least one of `HIBPDX` (99), `DIABDX_M18` (4), or `ASTHDX` (6), and **`82`** have a reserve code with no recorded `"yes"`. We explicitly define `chronic_dx` as **"any recorded yes (`== 1`) on HTN, Diabetes, or Asthma"** (rather than silently treating missing responses as disease-free) and verify complete-case sensitivity excluding all `82` ambiguous adults (`N = 14,826`): office uninsured contrast moves from `-5.503` to `-5.528`, fair/poor health from `+5.741` to `+5.775`, and chronic diagnosis from `+2.042` to `+2.043`; ER uninsured stays `-0.090` (`-0.090`) and fair/poor health moves from `+0.360` to `+0.361`.
 - **Office-Based Provider Visits (`OBTOTV24`):** Weighted mean `7.811` visits/year, weighted variance `189.76` (**24.3× overdispersion**), `25.57%` weighted zeros, max `216`.
-- **Emergency Room Visits (`ERTOT24`):** Weighted mean `0.211` visits/year, weighted variance `0.423` (**2.00× overdispersion**), `85.53%` weighted zeros, max `22`.
+- **Emergency Room Visits (`ERTOT24`):** Weighted mean `0.211` visits/year, weighted variance `0.423` (**2.00× overdispersion**), `85.53%` weighted zeros, **`70.7%` unweighted (`72.9%` weighted)** of positive observations (`n = 2,390`) equal 1, max `22`.
 
-### Model Comparison: Poisson vs. NB2 vs. Hurdle-NB2 (MEPS 2024)
+### Model Comparison: Poisson vs. NB2 vs. Hurdle-NB2 (Normalized Pseudo-Likelihood & Design-Based Diagnostics)
 
-| Outcome | Model | Params ($k$) | Log-Likelihood | AIC | BIC | Dispersion $\hat{\alpha}$ | Cluster-Vuong $Z$ (Hurdle vs NB2) |
-|---|---|---:|---:|---:|---:|---:|---:|
-| **`OBTOTV24`** | Poisson | 12 | -111,726.39 | 223,476.79 | 223,568.11 | — | — |
-| **`OBTOTV24`** | NB2 | 13 | -42,871.11 | 85,768.22 | 85,867.15 | 1.8651 | — |
-| **`OBTOTV24`** | **Hurdle-NB2 (Logit + ZTNB2)** | 25 | **-42,246.17** | **84,542.34** | **84,732.59** | 2.8337 | **+10.44** (BIC: **+9.47**) |
-| **`ERTOT24`** | Poisson | 12 | -8,049.60 | 16,123.20 | 16,214.52 | — | — |
-| **`ERTOT24`** | NB2 | 13 | -7,542.24 | 15,110.47 | **15,209.40** | 2.0278 | — |
-| **`ERTOT24`** | **Hurdle-NB2 (Logit + ZTNB2)** | 25 | **-7,515.92** | **15,081.83** | 15,272.08 | 10.0583 | **+2.69** (BIC: -3.20) |
+| Outcome | Model | Params ($k$) | Weighted Pseudo-LL | Pseudo-AIC | Pseudo-BIC ($N$) | Kish-BIC ($N_{\text{eff}}=10,560$) | Dispersion $\hat{\alpha}$ | Descriptive Cluster-Vuong $Z$ (Raw / BIC / Kish-BIC) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **`OBTOTV24`** | Poisson | 12 | -111,726.39 | 223,476.79 | 223,568.11 | — | — | — |
+| **`OBTOTV24`** | NB2 | 13 | -42,871.11 | 85,768.22 | 85,867.15 | 85,862.66 | 1.8651 | — |
+| **`OBTOTV24`** | **Hurdle-NB2 (Logit + ZTNB2)** | 25 | **-42,246.17** | **84,542.34** | **84,732.59** | **84,723.96** | 2.8337 | **+10.44** / **+9.47** / **+9.51** |
+| **`ERTOT24`** | Poisson | 12 | -8,049.60 | 16,123.20 | 16,214.52 | — | — | — |
+| **`ERTOT24`** | NB2 | 13 | -7,542.24 | 15,110.47 | **15,209.40** | **15,204.91** | 2.0278 | — |
+| **`ERTOT24`** | **Hurdle-NB2 (Logit + ZTNB2)** | 25 | **-7,515.92** | **15,081.83** | 15,272.08 | 15,263.45 | 10.0583* | +2.69 / -3.20 / -2.99 *(inconclusive)* |
 
-**Key Health-Economics Findings:**
-1. **Two-part separation dominates office-based care (`OBTOTV24`), but not BIC-penalized acute ER care (`ERTOT24`):** For office visits, Hurdle-NB2 beats single-index NB2 decisively on both AIC ($\Delta\text{AIC} = -1,225.9$) and BIC ($\Delta\text{BIC} = -1,134.6$, PSU-clustered BIC-Vuong $Z = +9.47$), reflecting distinct extensive-margin access barriers vs. intensive-margin treatment volume. For acute ER visits (`85.5%` weighted zeros), Hurdle improves AIC by `-28.6` (raw cluster-Vuong $+2.69$), whereas BIC favors parsimonious NB2 ($Z_{\text{BIC}} = -3.20$).
-2. **Uninsurance sharply depresses office visits on BOTH margins:** Being uninsured (vs. private coverage) is associated with `-7.26` fewer office visits/year (95% Rao–Wu CI `[-10.52, -4.94]`), split between `-2.28` on the extensive margin (`γ = -1.767`) and `-4.98` on the intensive margin (`β₊ = -0.769`).
-3. **Chronic illness and fair/poor health drive heavy intensive utilization:** Fair/poor perceived health (`+4.98` office visits/yr; `+0.274` ER visits/yr) and diagnosed chronic conditions (`+2.03` office visits/yr; `+0.099` ER visits/yr) dominate conditional utilization intensity.
+*Note on Model Selection & Overlapping Caveat:* Weights are normalized ($\sum w_i = N$), so AIC/BIC are survey-weighted pseudo-likelihood criteria (we also report Kish-adjusted BIC using $N_{\text{eff}} = 10,560$ before clustering). Because NB2 and Logit–ZTNB2 **overlap** at $\alpha = 1$ (where NB2's $P(Y>0) = \mu/(1+\mu)$ is exact logit), standard normal Vuong p-values require a variance distinguishability pre-test (Shi 2015; cf. Wilson 2015 by analogy from zero-inflated tests). On `OBTOTV24`, the log-likelihood gain is large ($\Delta\text{LL} = +624.94$, cluster SD `59.89`, $\hat{\omega}^2 = 0.1142$, $\Delta\text{AIC} = -1,225.9$, $\Delta\text{BIC} = -1,134.6$, $\Delta\text{BIC}_{\text{Kish}} = -1,138.7$), favoring Hurdle-NB2. On **`ERTOT24`, model selection is inconclusive**: the gain is small ($\Delta\text{LL} = +26.32$, cluster SD `9.78`, $\hat{\omega}^2 = 0.0047$), AIC leans toward Hurdle (`-28.6`), while both standard BIC (`+62.7`, $Z = -3.20$) and Kish-BIC (`+58.5`, $Z = -2.99$) flip sign in favor of NB2.
 
-### Full Estimates: Office-Based Visits (`OBTOTV24`, N = 14,908, 264 PSUs, B = 500)
+**Key Observational Health-Economics Associations:**
+1. **Uninsurance is associated with lower office-based utilization on both margins:** Compared with private insurance (setting other insurance indicators to 0), being uninsured is associated with **`-5.50` office visits/year** (95% Rao–Wu CI `[-6.50, -4.49]`, symmetric split `-2.40` extensive and `-3.10` intensive) and **`-0.090` ER visits/year** (95% CI `[-0.120, -0.056]`).
+2. **Fair/poor health has opposite margin dominance across care settings:** Fair/poor perceived health (vs. excellent/very good) is associated with **`+5.74` office visits/year** (`83.5%` on the **intensive** margin: `+4.80` vs `+0.95` extensive), whereas for ER visits it is associated with **`+0.360` visits/year** with **`75.4%` on the extensive margin** (`+0.271` extensive vs `+0.089` intensive).
+3. **Demographic and morbidity associations:** Female sex is associated with `+3.57` office visits/yr and `+0.045` ER visits/yr — larger on office visits than any recorded chronic diagnosis (`+2.04` office; `+0.097` ER). Combining `Age` and `Age²` via the chain rule yields **`+1.004` office visits per decade** (`+0.0107` ER visits per decade).
 
-| Covariate | NB2 β (Cluster SE) | Logit γ (Cluster SE) | ZTNB2 β₊ (Cluster SE) | Hurdle Ext. AME | Hurdle Int. AME | Combined AME [95% Rao-Wu CI] |
+### Full Estimates: Office-Based Visits (`OBTOTV24`, N = 14,908, 264 PSUs, B = 500, 0/500 ZTNB2 Boundary-Capped)
+
+| Covariate | NB2 β (Strat. SE) | Logit γ (Strat. SE) | ZTNB2 β₊ (Strat. SE) | Ext. Share | Int. Share | Discrete / Chain-Rule Contrast [95% Rao-Wu CI] |
 |---|---:|---:|---:|---:|---:|---:|
-| Intercept | +1.698 (0.049) | +0.936 (0.060) | +1.538 (0.061) | +1.206 | +9.955 | **+11.161** [+10.034, +12.217] |
-| Public Insurance Only (vs Private) | -0.093 (0.050) | -0.377 (0.080) | -0.027 (0.052) | -0.486 | -0.172 | **-0.658** [-1.341, +0.007] |
-| Uninsured (vs Private) | -1.418 (0.168) | -1.767 (0.102) | -0.769 (0.216) | -2.277 | -4.981 | **-7.259** [-10.520, -4.945] |
-| Age (decades, centered at 50) | +0.142 (0.012) | +0.313 (0.019) | +0.100 (0.013) | +0.403 | +0.645 | **+1.048** [+0.902, +1.219] |
-| Age Squared (decades²) | -0.000 (0.006) | +0.049 (0.009) | +0.002 (0.007) | +0.063 | +0.016 | **+0.078** [-0.007, +0.169] |
-| Female | +0.508 (0.037) | +0.711 (0.054) | +0.419 (0.039) | +0.916 | +2.713 | **+3.629** [+3.080, +4.226] |
-| Poor / Near-Poor (<125% FPL) | -0.364 (0.070) | -0.527 (0.098) | -0.295 (0.071) | -0.679 | -1.913 | **-2.592** [-3.589, -1.615] |
-| Low / Middle Income (125–399% FPL) | -0.307 (0.047) | -0.542 (0.067) | -0.221 (0.050) | -0.699 | -1.430 | **-2.128** [-2.766, -1.419] |
-| Perceived Health: Good (vs Exc/VG) | +0.225 (0.042) | +0.226 (0.058) | +0.239 (0.046) | +0.291 | +1.547 | **+1.838** [+1.197, +2.513] |
-| Perceived Health: Fair/Poor (vs Exc/VG) | +0.665 (0.053) | +0.671 (0.094) | +0.636 (0.055) | +0.864 | +4.119 | **+4.983** [+4.247, +5.797] |
-| Chronic Condition (HTN / Diabetes / Asthma) | +0.299 (0.041) | +0.732 (0.060) | +0.168 (0.044) | +0.943 | +1.085 | **+2.028** [+1.440, +2.578] |
-| Census Region: South | -0.168 (0.052) | -0.185 (0.075) | -0.146 (0.050) | -0.238 | -0.943 | **-1.182** [-1.870, -0.520] |
+| Intercept | +1.698 (0.044) | +0.936 (0.055) | +1.538 (0.061) | — | — | — *(omitted / combined)* |
+| Public Insurance Only (vs Private) | -0.093 (0.050) | -0.377 (0.083) | -0.027 (0.050) | -0.521 | -0.175 | **-0.696** [-1.375, -0.014] |
+| Uninsured (vs Private) | -1.418 (0.167) | -1.767 (0.103) | -0.769 (0.225) | -2.405 | -3.098 | **-5.503** [-6.496, -4.490] |
+| Age (per decade, chain-rule incl. Age²) | +0.142 (0.011) | +0.313 (0.019) | +0.100 (0.013) | +0.342 | +0.662 | **+1.004** [+0.860, +1.165] |
+| Age Squared (decades², combined into Age) | -0.000 (0.006) | +0.049 (0.010) | +0.002 (0.007) | — | — | — *(omitted / combined)* |
+| Female (vs Male) | +0.508 (0.038) | +0.711 (0.052) | +0.419 (0.039) | +0.946 | +2.622 | **+3.568** [+3.043, +4.129] |
+| Poor / Near-Poor (<125% FPL vs High Inc) | -0.364 (0.072) | -0.527 (0.096) | -0.295 (0.073) | -0.676 | -1.868 | **-2.544** [-3.429, -1.631] |
+| Low / Middle Income (125–399% FPL vs High Inc) | -0.307 (0.048) | -0.542 (0.068) | -0.221 (0.051) | -0.717 | -1.441 | **-2.158** [-2.804, -1.441] |
+| Perceived Health: Good (vs Exc/VG) | +0.225 (0.044) | +0.226 (0.058) | +0.239 (0.048) | +0.293 | +1.434 | **+1.727** [+1.109, +2.377] |
+| Perceived Health: Fair/Poor (vs Exc/VG) | +0.665 (0.051) | +0.671 (0.097) | +0.636 (0.054) | +0.946 | +4.795 | **+5.741** [+4.680, +6.850] |
+| Any Recorded Chronic Dx (HTN / Diabetes / Asthma) | +0.299 (0.040) | +0.732 (0.056) | +0.168 (0.041) | +0.960 | +1.082 | **+2.042** [+1.449, +2.591] |
+| Census Region: South (vs Non-South) | -0.168 (0.050) | -0.185 (0.074) | -0.146 (0.047) | -0.238 | -0.922 | **-1.161** [-1.820, -0.519] |
 
-### Full Estimates: Emergency Room Visits (`ERTOT24`, N = 14,908, 264 PSUs, B = 500)
+### Full Estimates: Emergency Room Visits (`ERTOT24`, N = 14,908, 264 PSUs, B = 500, 69/500 ZTNB2 Boundary-Capped)
 
-| Covariate | NB2 β (Cluster SE) | Logit γ (Cluster SE) | ZTNB2 β₊ (Cluster SE) | Hurdle Ext. AME | Hurdle Int. AME | Combined AME [95% Rao-Wu CI] |
+| Covariate | NB2 β (Strat. SE) | Logit γ (Strat. SE) | ZTNB2 β₊ (Strat. SE) | Ext. Share | Int. Share | Discrete / Chain-Rule Contrast [95% Rao-Wu CI] |
 |---|---:|---:|---:|---:|---:|---:|
-| Intercept | -2.687 (0.079) | -2.854 (0.083) | -3.265 (1.279) | -0.463 | -0.197 | **-0.661** [-1.009, -0.572] |
-| Public Insurance Only (vs Private) | +0.234 (0.065) | +0.244 (0.068) | +0.127 (0.114) | +0.040 | +0.008 | **+0.047** [+0.023, +0.074] |
-| Uninsured (vs Private) | -0.587 (0.144) | -0.480 (0.156) | -1.041 (0.417) | -0.078 | -0.063 | **-0.141** [-0.221, -0.079] |
-| Age (decades, centered at 50) | +0.036 (0.015) | +0.037 (0.017) | +0.020 (0.031) | +0.006 | +0.001 | **+0.007** [+0.002, +0.014] |
-| Age Squared (decades²) | +0.032 (0.008) | +0.040 (0.009) | -0.003 (0.016) | +0.007 | -0.000 | **+0.006** [+0.003, +0.010] |
-| Female | +0.229 (0.053) | +0.259 (0.055) | +0.061 (0.103) | +0.042 | +0.004 | **+0.046** [+0.024, +0.067] |
-| Poor / Near-Poor (<125% FPL) | +0.220 (0.086) | +0.203 (0.087) | +0.155 (0.173) | +0.033 | +0.009 | **+0.042** [+0.009, +0.075] |
-| Low / Middle Income (125–399% FPL) | +0.151 (0.067) | +0.151 (0.069) | +0.097 (0.124) | +0.025 | +0.006 | **+0.030** [+0.001, +0.056] |
-| Perceived Health: Good (vs Exc/VG) | +0.422 (0.070) | +0.430 (0.074) | +0.235 (0.143) | +0.070 | +0.014 | **+0.084** [+0.055, +0.113] |
-| Perceived Health: Fair/Poor (vs Exc/VG) | +1.323 (0.068) | +1.286 (0.072) | +1.080 (0.132) | +0.209 | +0.065 | **+0.274** [+0.242, +0.305] |
-| Chronic Condition (HTN / Diabetes / Asthma) | +0.485 (0.066) | +0.486 (0.069) | +0.336 (0.125) | +0.079 | +0.020 | **+0.099** [+0.070, +0.127] |
-| Census Region: South | +0.019 (0.061) | +0.036 (0.064) | -0.057 (0.105) | +0.006 | -0.003 | **+0.002** [-0.023, +0.025] |
+| Intercept | -2.687 (0.082) | -2.854 (0.081) | -3.265 (unidentified*) | — | — | — *(omitted / combined)* |
+| Public Insurance Only (vs Private) | +0.234 (0.067) | +0.244 (0.068) | +0.127 (0.111) | +0.042 | +0.008 | **+0.050** [+0.024, +0.079] |
+| Uninsured (vs Private) | -0.587 (0.141) | -0.480 (0.148) | -1.041 (0.402) | -0.059 | -0.031 | **-0.090** [-0.120, -0.056] |
+| Age (per decade, chain-rule incl. Age²) | +0.036 (0.014) | +0.037 (0.015) | +0.020 (0.031) | +0.010 | +0.001 | **+0.011** [+0.003, +0.018] |
+| Age Squared (decades², combined into Age) | +0.032 (0.008) | +0.040 (0.009) | -0.003 (0.016) | — | — | — *(omitted / combined)* |
+| Female (vs Male) | +0.229 (0.054) | +0.259 (0.055) | +0.061 (0.100) | +0.042 | +0.004 | **+0.045** [+0.024, +0.066] |
+| Poor / Near-Poor (<125% FPL vs High Inc) | +0.220 (0.089) | +0.203 (0.089) | +0.155 (0.172) | +0.033 | +0.009 | **+0.043** [+0.009, +0.077] |
+| Low / Middle Income (125–399% FPL vs High Inc) | +0.151 (0.070) | +0.151 (0.071) | +0.097 (0.123) | +0.024 | +0.006 | **+0.030** [+0.001, +0.055] |
+| Perceived Health: Good (vs Exc/VG) | +0.422 (0.070) | +0.430 (0.075) | +0.235 (0.136) | +0.059 | +0.008 | **+0.068** [+0.045, +0.091] |
+| Perceived Health: Fair/Poor (vs Exc/VG) | +1.323 (0.065) | +1.286 (0.073) | +1.080 (0.135) | +0.271 | +0.089 | **+0.360** [+0.312, +0.412] |
+| Any Recorded Chronic Dx (HTN / Diabetes / Asthma) | +0.485 (0.066) | +0.486 (0.069) | +0.336 (0.128) | +0.078 | +0.019 | **+0.097** [+0.069, +0.122] |
+| Census Region: South (vs Non-South) | +0.019 (0.059) | +0.036 (0.063) | -0.057 (0.112) | +0.006 | -0.003 | **+0.002** [-0.022, +0.025] |
+
+> **\*ER ZTNB2 Dispersion & Intercept Non-Identification Disclosure (`ERTOT24`):** Because `70.7%` unweighted (`72.9%` weighted) of positive ER observations equal 1, the ZTNB2 profile log-likelihood is nearly flat as $\alpha_+ \to \infty$: **`LL = -1839.25`** at $\hat{\alpha}_+ = 10.06$ ($\ln \alpha_+ = 2.31$) vs. **`LL = -1839.65`** at the solver cap $\ln \alpha_+ = 8.0$ ($\alpha_+ \approx 2981$) vs. **`LL = -1839.65`** at $\ln \alpha_+ = 16.0$ ($\alpha_+ \approx 8.89\times 10^6$), a likelihood ratio of only **`LR = 0.81`** with no finite upper confidence bound. Across the `B = 500` Rao–Wu draws (using the unified `[-18, 8]` dispersion cap across all 4 engines), exactly **`69/500` (13.8%)** ER draws hit the upper cap $\ln \alpha_+ = 8.0$ with positive outward score. Consequently, we **withhold unidentifiable SEs and CIs for ER $\ln \alpha_+$ and `intercept_+`** (whose bootstrap spread is set by the cap); slope AME SEs are insensitive to the cap (agreeing within `~0.0002` against an uncapped oracle).
 
 ---
 
 ## Verification, Accuracy & Security Receipts
 
-All gates are verified end-to-end by `bash scripts/verify.sh` (backed by [`tests/test_nbhurdle.py`](tests/test_nbhurdle.py) and [`data/audit_receipts.json`](data/audit_receipts.json)):
+All checks are run read-only (zero mutation of tracked files) by `bash scripts/verify.sh` (backed by [`tests/test_nbhurdle.py`](tests/test_nbhurdle.py) and [`data/audit_receipts.json`](data/audit_receipts.json)):
 
 | Gate | Requirement | Verified Measurement |
 |---|---|---|
-| **Binary Footprint & Purity** | `<= 65,536 B`, 0 libc/libm imports, valid `codesign -vvv` | **`33,168 B`** (`4,929` insns), `nm -u` empty (`rc=0`), valid signature |
-| **Full `otool -tvj` Disassembly Audit** | 0 `x18`/`w18`, 0 SP/XZR/WZR misuse, genuine NEON `.2d` | **`708` NEON `.2d` ops** (`193` `fmla.2d`, `126` `LDP`/`STP Q`), 0 defects |
-| **Transcendental ULP (Shipped Binary)** | Direct `mode=2` probe on `6,532` pts incl. subnormals | **`exp_2d`: max `2` ULP** (subnormal `1` ULP); **`ln_2d`: max `2` ULP** (subnormal `0` ULP) |
-| **Class A Exactness (Fixed $\beta, \alpha$)** | `< 1e-12` relative diff vs SciPy `gammaln`/`digamma` | `OBTOTV24`: **`5.42e-15`** · `ERTOT24`: **`5.91e-15`** |
-| **Class B Exactness (Converged MLE/SE/AME)** | `< 1e-9` vs Python/SciPy oracle & `statsmodels` | `OBTOTV24`: **`1.95e-14`** (boot SE `3.66e-15`) · `ERTOT24`: **`5.86e-13`** |
-| **Hardened I/O & Exit Codes** | Private anon copy, finiteness `0x7FF`, no-`O_TRUNC` aliasing check | Exact exit codes `2..6` verified across all 3 binaries (direct + symlink alias preserves input SHA-256) |
+| **Binary Footprint & Purity** | `<= 65,536 B`, 0 imported symbols (`nm -u` empty), valid `codesign -vvv`, aligned `__const` | **`33,168 B`** (`6,126` insns), `nm -u` empty, valid ad hoc signature, `__const` aligned `2^4` |
+| **Full `otool -tvj` Disassembly Audit** | Contiguous decode, 0 `x18`/`w18`, 0 SP/XZR misuse, genuine NEON `.2d` | **`858` NEON `.2d` mnemonics** (`202` `fmla.2d`, `186` `LDP`/`STP Q`), 0 defects |
+| **Transcendental ULP (Shipped Binary)** | Direct `mode=2` probe on `6,536` pts incl. subnormals & `709.782712893384` | **`exp_2d`: max `2` ULP** (subnormal `1`, finite at `709.782712893384`); **`ln_2d`: max `2` ULP** (subnormal `0`) |
+| **Class A Exactness (Fixed $\beta, \alpha$)** | `< 1e-12` relative diff vs SciPy `gammaln`/`digamma` (all 3 native engines) | `OBTOTV24`: **`1.27e-15`** · `ERTOT24`: **`8.59e-16`** |
+| **Class B Exactness (Converged MLE/SE/AME/Boot)** | **`< 1e-9`** vs Python/SciPy oracle, Matched NEON-C & `statsmodels` (both outcomes) | `OBTOTV24`: MLE/SE/AME **`2.11e-13`**, boot SE vs NEON-C **`9.77e-15`**, vs Oracle **`1.07e-14`** · `ERTOT24`: MLE/SE/AME **`1.32e-12`**, boot SE vs NEON-C **`9.46e-10`**, vs Oracle **`9.80e-10`** |
+| **Large-Count Full Mode (`y = 4096..1e7`)** | Exact `ll_pois` parity `< 1e-12` across ARM64, NEON-C, Scalar-C, 0 `SIGSEGV` | Worst rel err across `y ∈ {4096, 4097, 20000, 1e6, 1e7}`: **`4.24e-14`** |
+| **Degenerate Designs, Alignment & Hardened I/O** | `NaN` on `G<2`/singletons/`B<2`, `-fsanitize=alignment` on odd `N+G`, atomic output, exit codes `2..7` | All degenerate `NaN`, alignment sanitizer, reserved-flag, and aliasing checks PASSED on all 3 native engines |
 
-**Binary SHA-256 Receipts (`data/benchmark_results.json`):**
-- `dist/nbhurdle_arm64`: `e543edeb06078aa1fb8d92b2babab183cb8010e844b49845b9f944d0039d297d`
-- `baselines/c/nbhurdle_c_simd`: `5745356603dbaa84d1df6560aa7171555382327cb6dbe5f899efe011f59fbd0e`
-- `baselines/c/nbhurdle_c`: `c0c7e376fc637e897a836a9e728849f55e0e19159f489c09b025c825e588e26c`
+**Binary & Data SHA-256 Receipts (`data/benchmark_results.json` & `data/manifest.json`):**
+- `dist/nbhurdle_arm64`: `f57b650dc35cdd354d1511ec8d52a4b99a8796a6063253e2466dfe6d87a606ba`
 - `data/raw/h256dta.zip`: `81a14caebc57fe3eb71b0e47bea7c113091d756e09c4c1b95c74e309da78aca5`
+- `data/processed/meps24_obtotv.bin`: `ec4ae756cf2c23134ba72f33f18bb50d0b038676e12dc769d2b432d222accae7`
+- `data/processed/meps24_ertot.bin`: `f8f48b5fcd8ece565387b7c40607883f57550f46ac366290fb428f8159f73954`
+
+*(Local C binaries `baselines/c/nbhurdle_c*` are gitignored and compiled fresh by `verify.sh`; their digests depend on the host Clang build.)*
 
 ---
 
 ## Scope, Limitations & Where We Lose
 
-1. **Associational Cross-Sectional Estimates, Not Causal RCTs:** MEPS 2024 `HC-256` is a nationally representative cross-sectional household survey. Insurance coverage (`public_only`, `uninsured`) is endogenous to health status, income, and employment; unlike randomized lottery designs such as the Oregon Health Insurance Experiment, the estimated AMEs represent **population-weighted conditional utilization associations**, not causal treatment effects of expanding coverage.
-2. **Hurdle-NB2 vs. Zero-Inflated NB2 (ZINB):** We adopt the Cragg/Mullahy two-part Logit–ZTNB2 hurdle specification rather than ZINB because Hurdle cleanly partitions observable zero vs. positive utilization with separable, globally identified log-likelihoods. ZINB attributes zeros to a latent mixture of structural non-users and NB2 sampling zeros, which is frequently weakly identified without credible exclusion restrictions.
-3. **Dispersion Boundary ($\alpha \to 0$) and Sparse Positive Tails:** On equidispersed or underdispersed counts, the NB2 dispersion parameter approaches the boundary $\alpha \to 0^+$ ($\ln \alpha \to -\infty$). Our damped Newton solver detects $\ln \alpha \le -16$ with non-positive score, sets `alpha_boundary`, freezes $\ln \alpha$, and solves the Poisson-limit $\beta$ subproblem cleanly. Conversely, on sparse truncated tails (such as `ERTOT24` where 82% of positive observations equal 1), occasional bootstrap draws push $\ln \alpha_+$ toward the upper cap (`8.0`), where the same boundary freeze ensures clean convergence (`500/500`).
+1. **Observational Cross-Sectional Associations, Not Causal Effects:** MEPS 2024 `HC-256` is a cross-sectional household survey. Insurance coverage (`public_only`, `uninsured`) is endogenous to health status, income, and employment; the reported discrete contrasts represent **population-weighted conditional utilization associations**, not causal treatment effects. No exposure offset is fitted (annual visit totals record observed utilization over the survey year).
+2. **Stratified vs. Unstratified PSU Variance Estimation:** All native engines and the Python oracle compute **within-stratum centered Taylor-linearization PSU sandwich SEs** using `VARSTR` and `VARPSU` (matching AHRQ HC-256 guidance). Relative to unstratified Liang–Zeger PSU SEs, stratified SE ratios span `0.90–1.05` (`OBTOTV24`) and `0.92–1.07` (`ERTOT24`) across NB2 and Logit. On degenerate designs (`G < 2`, all-singleton strata, or `< 2` converged bootstrap draws), uncertainty outputs are explicitly returned as `NaN` (with bit 6 of `status_flags` marking singleton strata).
+3. **Dispersion Boundaries ($\alpha \to 0^+$ and $\alpha_+ \to \infty$):** On underdispersed counts, $\ln \alpha$ freezes at $\le -16$ with non-positive score (Poisson limit). On sparse positive tails such as `ERTOT24`, $\ln \alpha_+$ is weakly identified upward (profile LR `= 0.81`, `69/500` bootstrap draws hitting the `8.0` cap); SEs for ER $\ln \alpha_+$ and `intercept_+` are withheld rather than reporting cap-induced intervals.
 4. **Where We Lose:**
-   - **Single-core vs. multi-core bootstrap:** Our raw ARM64 binary runs single-threaded; a 10-core `pthread`/GCD parallel C implementation distributing the 500 independent bootstrap replicates across all performance cores would outrun a single-core kernel by ~4–6×.
-   - **Portability & maintenance:** `dist/nbhurdle_arm64` targets Apple Silicon (ARM64 macOS Darwin syscalls) exclusively; the matched C baselines (`baselines/c/nbhurdle_c.c` with `#if defined(__aarch64__)` guards) are portable across architectures and dramatically easier to maintain.
-   - **Continuous partial-derivative AMEs:** The binary kernel computes exact analytical partial-derivative AMEs $\partial E[Y|X]/\partial x_k$ for all covariates (standard `margins, dydx(*)` convention); for binary indicators (`uninsured`, `public_only`), discrete finite-difference counterfactual contrasts $E[Y|x_k=1]-E[Y|x_k=0]$ can differ slightly from the tangent approximation.
+   - **Single-core vs. multi-core bootstrap:** `dist/nbhurdle_arm64` runs single-threaded; distributing the 500 independent bootstrap draws across multiple performance cores in C (`pthread`/GCD) would outrun any single-core engine proportionally to core count.
+   - **Portability & maintenance:** `dist/nbhurdle_arm64` targets Apple Silicon macOS (Darwin ARM64 syscalls) exclusively; `baselines/c/nbhurdle_c_simd.c` matches its speed within `1.3%` while remaining portable C with `#if defined(__aarch64__)` guards.
 
 ---
 
 ## Reproducibility
 
 ```bash
-# 1. Verify pinned MEPS 2024 HC-256 manifest (read-only default; use --refresh to re-download)
+# Requires Python >= 3.10 with numpy, scipy, pandas, statsmodels, matplotlib, pillow, pytest (and macOS Clang on Apple Silicon)
+
+# 1. Verify pinned MEPS 2024 HC-256 manifest (read-only default; --refresh rebuilds from archive)
 python3 scripts/fetch_data.py --verify
 
-# 2. Run the full build + C baseline compile + 6-gate hardened audit + hygiene check
+# 2. Run read-only verification suite (never mutates tracked receipts, README, or charts!)
 bash scripts/verify.sh
+pytest
 
-# 3. Re-run interleaved benchmarks & regenerate chart/banner/README
+# 3. Re-run interleaved benchmarks & regenerate audit receipt, charts, and README
 python3 scripts/benchmark.py
+python3 tests/test_nbhurdle.py --write-receipt
 python3 scripts/generate_assets.py
 python3 scripts/generate_readme.py
 ```
 
-## License
+## License & Data Terms
 
-MIT License — see [`LICENSE`](LICENSE).
+- **Software:** MIT License — see [`LICENSE`](LICENSE).
+- **Survey Microdata (`data/raw/h256dta.zip`, `data/processed/*`):** Public-use AHRQ MEPS 2024 Full-Year Consolidated File (`HC-256`), governed by the [AHRQ MEPS Data Use Agreement (HC-256 Documentation, Section A)](https://meps.ahrq.gov/data_stats/download_data/pufs/h256/h256doc.shtml), which restricts use to statistical reporting and analysis and prohibits any attempt to identify individuals or link with external identifying records.
