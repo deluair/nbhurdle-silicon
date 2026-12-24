@@ -1,0 +1,66 @@
+{
+  "all_passed": true,
+  "binary_audit": {
+    "binary_bytes": 33168,
+    "fmla_2d_ops": 193,
+    "ldp_stp_q_ops": 126,
+    "neon_2d_breakdown": {
+      "add.2d": 6,
+      "cmeq.2d": 1,
+      "cmhs.2d": 3,
+      "dup.2d": 9,
+      "fabs.2d": 5,
+      "fadd.2d": 69,
+      "faddp.2d": 46,
+      "fcmeq.2d": 4,
+      "fcmge.2d": 4,
+      "fcmgt.2d": 20,
+      "fcvtzs.2d": 3,
+      "fdiv.2d": 31,
+      "fmax.2d": 17,
+      "fmin.2d": 15,
+      "fmla.2d": 193,
+      "fmls.2d": 26,
+      "fmul.2d": 165,
+      "fneg.2d": 22,
+      "frintn.2d": 3,
+      "fsub.2d": 40,
+      "ld1r.2d": 2,
+      "scvtf.2d": 3,
+      "shl.2d": 6,
+      "sshr.2d": 3,
+      "sub.2d": 9,
+      "ushr.2d": 3
+    },
+    "total_insns": 4929,
+    "total_neon_2d_ops": 708
+  },
+  "class_a_exactness": {
+    "ERTOT24": 5.907027297466545e-15,
+    "OBTOTV24": 5.422318852101951e-15
+  },
+  "class_b_exactness": {
+    "ERTOT24": {
+      "max_diff_boot_se_vs_neon_c": 4.3355186107874033e-10,
+      "max_diff_mle_se_ame_vs_oracle": 5.861977570020827e-13
+    },
+    "OBTOTV24": {
+      "max_diff_boot_se_vs_neon_c": 3.6637359812630166e-15,
+      "max_diff_mle_se_ame_vs_oracle": 1.9539925233402755e-14
+    },
+    "statsmodels_unweighted_obtotv": {
+      "logit_cluster_se_max_abs_diff": 1.0269562977782698e-15,
+      "logit_max_abs_diff": 3.3306690738754696e-16,
+      "nb2_bfgs_param_max_diff": 1.2378731983897495e-08,
+      "nb2_loglike_abs_diff": 1.382431946694851e-10,
+      "nb2_score_norm_at_arm64_mle": 1.0100665246557071e-11
+    }
+  },
+  "ulp_audit": {
+    "exp_2d_max_ulp": 2,
+    "exp_2d_subnormal_max_ulp": 1,
+    "ln_2d_max_ulp": 2,
+    "ln_2d_subnormal_max_ulp": 0,
+    "n_points": 6532
+  }
+}

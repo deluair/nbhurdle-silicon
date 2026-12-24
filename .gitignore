@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+*.dSYM/
+baselines/c/nbhurdle_c
+baselines/c/nbhurdle_c_simd
+data/raw/*.dta
+/tmp/
+*.tmp
