@@ -258,6 +258,16 @@ def load_cd(a: Asm, dreg: int, name: str, base_reg: int = 15) -> None:
     a.ldr_d(dreg, base_reg, C_OFF[name])
 
 
+def load_c_pair(a: Asm, v1: int, v2: int, name1: str, name2: str, base_reg: int = 15) -> None:
+    off1, off2 = C_OFF[name1], C_OFF[name2]
+    assert off2 == off1 + 16, f"Non-adjacent constants {name1} ({off1}) and {name2} ({off2})"
+    if off1 <= 1008:
+        a.ldp_q(v1, v2, base_reg, off1)
+    else:
+        a.ldr_q(v1, base_reg, off1)
+        a.ldr_q(v2, base_reg, off2)
+
+
 def add_large_imm(a: Asm, rd: int, rn: int, imm: int) -> None:
     if imm == 0:
         if rd != rn:
@@ -497,11 +507,9 @@ def emit_exp_4d(a: Asm) -> None:
     """
     a.label("exp_4d")
     a.adr(15, "CONST_BASE")
-    load_c(a, 16, "exp_hi")
-    load_c(a, 17, "exp_lo")
+    load_c_pair(a, 16, 17, "exp_hi", "exp_lo")
     load_c(a, 18, "inv_ln2")
-    load_c(a, 19, "ln2_hi")
-    load_c(a, 20, "ln2_lo")
+    load_c_pair(a, 19, 20, "ln2_hi", "ln2_lo")
 
     a.fmax_2d(0, 0, 17); a.fmax_2d(1, 1, 17)
     a.fmin_2d(0, 0, 16); a.fmin_2d(1, 1, 16)
@@ -516,16 +524,11 @@ def emit_exp_4d(a: Asm) -> None:
     a.fmul_2d(2, 0, 0);  a.fmul_2d(3, 1, 1)
     a.fmul_2d(6, 2, 2);  a.fmul_2d(7, 3, 3)
 
-    load_c(a, 21, "one")
-    load_c(a, 22, "half")
-    load_c(a, 23, "e_c3")
-    load_c(a, 24, "e_c4")
-    load_c(a, 25, "e_c5")
-    load_c(a, 26, "e_c6")
-    load_c(a, 27, "e_c7")
-    load_c(a, 28, "e_c8")
-    load_c(a, 29, "e_c9")
-    load_c(a, 30, "e_c10")
+    load_c_pair(a, 21, 22, "one", "half")
+    load_c_pair(a, 23, 24, "e_c3", "e_c4")
+    load_c_pair(a, 25, 26, "e_c5", "e_c6")
+    load_c_pair(a, 27, 28, "e_c7", "e_c8")
+    load_c_pair(a, 29, 30, "e_c9", "e_c10")
     load_c(a, 31, "e_c11")
 
     a.fadd_2d(16, 21, 0); a.fadd_2d(21, 21, 1)
@@ -539,7 +542,7 @@ def emit_exp_4d(a: Asm) -> None:
     a.fmla_2d(18, 19, 2); a.fmla_2d(24, 26, 3)
     a.fmla_2d(20, 23, 2); a.fmla_2d(28, 30, 3)
 
-    load_c(a, 17, "e_c12"); load_c(a, 19, "e_c13")
+    load_c_pair(a, 17, 19, "e_c12", "e_c13")
     a.mov_16b(22, 17); a.fmla_2d(22, 0, 19)   # pCD_a
     a.fmla_2d(17, 1, 19)                      # pCD_b
     a.fmla_2d(20, 22, 6); a.fmla_2d(28, 17, 7)
@@ -611,19 +614,19 @@ def emit_log1p_4d(a: Asm) -> None:
     a.fmul_2d(20, 18, 18); a.fmul_2d(21, 19, 19)
 
     # Estrin polynomial for both A and B using v22..v31
-    load_c(a, 22, "l_c1"); load_c(a, 23, "l_c2")
+    load_c_pair(a, 22, 23, "l_c1", "l_c2")
     a.mov_16b(24, 22); a.fmla_2d(24, 16, 23)  # p01_a
     a.fmla_2d(22, 17, 23)                     # p01_b
-    load_c(a, 25, "l_c3"); load_c(a, 26, "l_c4")
+    load_c_pair(a, 25, 26, "l_c3", "l_c4")
     a.mov_16b(27, 25); a.fmla_2d(27, 16, 26)  # p23_a
     a.fmla_2d(25, 17, 26)                     # p23_b
     a.fmla_2d(24, 27, 18)                     # q0_a in v24
     a.fmla_2d(22, 25, 19)                     # q0_b in v22
 
-    load_c(a, 25, "l_c5"); load_c(a, 26, "l_c6")
+    load_c_pair(a, 25, 26, "l_c5", "l_c6")
     a.mov_16b(27, 25); a.fmla_2d(27, 16, 26)  # p45_a
     a.fmla_2d(25, 17, 26)                     # p45_b
-    load_c(a, 28, "l_c7"); load_c(a, 29, "l_c8")
+    load_c_pair(a, 28, 29, "l_c7", "l_c8")
     a.mov_16b(30, 28); a.fmla_2d(30, 16, 29)  # p67_a
     a.fmla_2d(28, 17, 29)                     # p67_b
     a.fmla_2d(27, 30, 18)                     # q1_a in v27
@@ -637,7 +640,7 @@ def emit_log1p_4d(a: Asm) -> None:
     a.fmla_2d(22, 28, 21)                     # poly_b
 
     # Reconstruct ln(1+u) in v0, v1
-    load_c(a, 29, "ln2_hi"); load_c(a, 30, "ln2_lo")
+    load_c_pair(a, 29, 30, "ln2_hi", "ln2_lo")
     a.fmul_2d(25, 4, 30); a.fmul_2d(26, 5, 30)
     a.fmul_2d(27, 0, 16); a.fmul_2d(28, 1, 17)
     a.fmla_2d(25, 27, 24); a.fmla_2d(26, 28, 22)
@@ -654,8 +657,8 @@ def emit_log1p_4d(a: Asm) -> None:
     a.fdiv_2d(2, 6, 2);     a.fdiv_2d(3, 7, 3)      # u / safe_d
     a.fmul_2d(0, 0, 2);     a.fmul_2d(1, 1, 3)      # gen_a, gen_b
 
-    load_c(a, 27, "fifth"); load_c(a, 28, "neg_quarter")
-    load_c(a, 29, "third"); load_c(a, 30, "neg_half")
+    load_c_pair(a, 30, 29, "neg_half", "third")
+    load_c_pair(a, 28, 27, "neg_quarter", "fifth")
     a.mov_16b(18, 28); a.fmla_2d(18, 6, 27); a.fmla_2d(28, 7, 27)
     a.mov_16b(19, 29); a.fmla_2d(19, 6, 18); a.fmla_2d(29, 7, 28)
     a.mov_16b(20, 30); a.fmla_2d(20, 6, 19); a.fmla_2d(30, 7, 29)
@@ -701,9 +704,8 @@ def emit_compute_eta_neon(a: Asm) -> None:
     loop_k = a.uid("eta_k")
     done_i = a.uid("eta_done")
 
+    a.cbz(5, done_i)
     a.label(loop_i)
-    a.cmp_reg(6, 5)
-    a.b_cond("hs", done_i)
 
     a.ld1r_2d(4, 3)
     a.add_reg(7, 2, 6)
@@ -736,7 +738,8 @@ def emit_compute_eta_neon(a: Asm) -> None:
     a.stp_q(0, 1, 10, 0)
     a.stp_q(2, 3, 10, 32)
     a.add_imm(6, 6, 64)
-    a.b(loop_i)
+    a.cmp_reg(6, 5)
+    a.b_cond("lo", loop_i)
 
     a.label(done_i)
     a.ret()
@@ -745,8 +748,8 @@ def emit_compute_eta_neon(a: Asm) -> None:
 def emit_dot_neon(a: Asm) -> None:
     """4-accumulator LDP pair streaming dot product: d0 = sum_{i=0}^{Np-1} a[i]*b[i]."""
     a.label("dot_neon")
-    a.eor_16b(0, 0, 0); a.eor_16b(1, 1, 1)
-    a.eor_16b(2, 2, 2); a.eor_16b(3, 3, 3)
+    a.movi_2d_zero(0); a.movi_2d_zero(1)
+    a.movi_2d_zero(2); a.movi_2d_zero(3)
     a.lsr_imm(3, 0, 3)
     loop = a.uid("dot"); done = a.uid("dot_end")
     a.cbz(3, done)
@@ -785,7 +788,7 @@ def emit_dot4_cols_neon(a: Asm) -> None:
     a.lsr_imm(13, 0, 2)
 
     for vr in range(16, 24):
-        a.eor_16b(vr, vr, vr)
+        a.movi_2d_zero(vr)
 
     a.label(loop_i4)
     a.ldp_q_post(0, 1, 12, 32)
@@ -862,7 +865,7 @@ def emit_gram_4x4_neon(a: Asm) -> None:
     a.lsr_imm(11, 20, 2)      # Np / 4 (Np is multiple of 8!)
 
     for vr in range(16, 26):
-        a.eor_16b(vr, vr, vr)
+        a.movi_2d_zero(vr)
 
     a.label(diag_i)
     a.ldp_q_post(0, 1, 10, 32)  # w0, w1
@@ -918,28 +921,31 @@ def emit_gram_4x4_neon(a: Asm) -> None:
     a.lsr_imm(11, 20, 2)      # Np / 4
 
     for vr in range(16, 32):
-        a.eor_16b(vr, vr, vr)
+        a.movi_2d_zero(vr)
 
     a.label(off_i)
-    a.ldp_q_post(0, 1, 10, 32)  # w0, w1
-    # Step 0 (offset 0)
-    a.ldr_q(4, 0, 0); a.ldr_q(5, 1, 0); a.ldr_q(6, 2, 0); a.ldr_q(7, 3, 0)
-    a.fmul_2d(4, 4, 0); a.fmul_2d(5, 5, 0); a.fmul_2d(6, 6, 0); a.fmul_2d(7, 7, 0)
-    a.ldr_q(8, 6, 0); a.ldr_q(9, 7, 0); a.ldr_q(10, 8, 0); a.ldr_q(11, 9, 0)
-    a.fmla_2d(16, 4, 8);  a.fmla_2d(17, 4, 9);  a.fmla_2d(18, 4, 10); a.fmla_2d(19, 4, 11)
-    a.fmla_2d(20, 5, 8);  a.fmla_2d(21, 5, 9);  a.fmla_2d(22, 5, 10); a.fmla_2d(23, 5, 11)
-    a.fmla_2d(24, 6, 8);  a.fmla_2d(25, 6, 9);  a.fmla_2d(26, 6, 10); a.fmla_2d(27, 6, 11)
-    a.fmla_2d(28, 7, 8);  a.fmla_2d(29, 7, 9);  a.fmla_2d(30, 7, 10); a.fmla_2d(31, 7, 11)
-    # Step 1 (offset 16, advance ptrs by 32)
-    a.ldr_q(4, 0, 16); a.ldr_q(5, 1, 16); a.ldr_q(6, 2, 16); a.ldr_q(7, 3, 16)
-    a.add_imm(0, 0, 32); a.add_imm(1, 1, 32); a.add_imm(2, 2, 32); a.add_imm(3, 3, 32)
-    a.fmul_2d(4, 4, 1); a.fmul_2d(5, 5, 1); a.fmul_2d(6, 6, 1); a.fmul_2d(7, 7, 1)
-    a.ldr_q(8, 6, 16); a.ldr_q(9, 7, 16); a.ldr_q(10, 8, 16); a.ldr_q(11, 9, 16)
-    a.add_imm(6, 6, 32); a.add_imm(7, 7, 32); a.add_imm(8, 8, 32); a.add_imm(9, 9, 32)
-    a.fmla_2d(16, 4, 8);  a.fmla_2d(17, 4, 9);  a.fmla_2d(18, 4, 10); a.fmla_2d(19, 4, 11)
-    a.fmla_2d(20, 5, 8);  a.fmla_2d(21, 5, 9);  a.fmla_2d(22, 5, 10); a.fmla_2d(23, 5, 11)
-    a.fmla_2d(24, 6, 8);  a.fmla_2d(25, 6, 9);  a.fmla_2d(26, 6, 10); a.fmla_2d(27, 6, 11)
-    a.fmla_2d(28, 7, 8);  a.fmla_2d(29, 7, 9);  a.fmla_2d(30, 7, 10); a.fmla_2d(31, 7, 11)
+    a.ldp_q_post(0, 1, 10, 32)  # v0=w0, v1=w1
+    a.ldp_q_post(4, 12, 0, 32)  # v4=xa0_0, v12=xa0_1
+    a.ldp_q_post(5, 13, 1, 32)  # v5=xa1_0, v13=xa1_1
+    a.ldp_q_post(6, 14, 2, 32)  # v6=xa2_0, v14=xa2_1
+    a.ldp_q_post(7, 15, 3, 32)  # v7=xa3_0, v15=xa3_1
+    a.fmul_2d(4, 4, 0);   a.fmul_2d(5, 5, 0);   a.fmul_2d(6, 6, 0);   a.fmul_2d(7, 7, 0)
+    a.fmul_2d(12, 12, 1); a.fmul_2d(13, 13, 1); a.fmul_2d(14, 14, 1); a.fmul_2d(15, 15, 1)
+    # v0, v1 are now free -> load xb0..xb3 (Step 0 -> v0..v3, Step 1 -> v8..v11)
+    a.ldp_q_post(0, 8, 6, 32)   # v0=xb0_0, v8=xb0_1
+    a.ldp_q_post(1, 9, 7, 32)   # v1=xb1_0, v9=xb1_1
+    a.ldp_q_post(2, 10, 8, 32)  # v2=xb2_0, v10=xb2_1
+    a.ldp_q_post(3, 11, 9, 32)  # v3=xb3_0, v11=xb3_1
+    # Step 0: 16 FMLA.2D
+    a.fmla_2d(16, 4, 0);  a.fmla_2d(17, 4, 1);  a.fmla_2d(18, 4, 2);  a.fmla_2d(19, 4, 3)
+    a.fmla_2d(20, 5, 0);  a.fmla_2d(21, 5, 1);  a.fmla_2d(22, 5, 2);  a.fmla_2d(23, 5, 3)
+    a.fmla_2d(24, 6, 0);  a.fmla_2d(25, 6, 1);  a.fmla_2d(26, 6, 2);  a.fmla_2d(27, 6, 3)
+    a.fmla_2d(28, 7, 0);  a.fmla_2d(29, 7, 1);  a.fmla_2d(30, 7, 2);  a.fmla_2d(31, 7, 3)
+    # Step 1: 16 FMLA.2D
+    a.fmla_2d(16, 12, 8); a.fmla_2d(17, 12, 9); a.fmla_2d(18, 12, 10); a.fmla_2d(19, 12, 11)
+    a.fmla_2d(20, 13, 8); a.fmla_2d(21, 13, 9); a.fmla_2d(22, 13, 10); a.fmla_2d(23, 13, 11)
+    a.fmla_2d(24, 14, 8); a.fmla_2d(25, 14, 9); a.fmla_2d(26, 14, 10); a.fmla_2d(27, 14, 11)
+    a.fmla_2d(28, 15, 8); a.fmla_2d(29, 15, 9); a.fmla_2d(30, 15, 10); a.fmla_2d(31, 15, 11)
     a.subs_imm(11, 11, 1)
     a.b_cond("ne", off_i)
 
@@ -976,7 +982,7 @@ def emit_gram_4x4_neon(a: Asm) -> None:
     a.mul(6, 14, 26); a.add_reg(6, 23, 6)
     a.mul(7, 15, 26); a.add_reg(7, 23, 7)
     a.mov(8, 24); a.lsr_imm(9, 20, 2)
-    a.eor_16b(16, 16, 16); a.eor_16b(17, 17, 17)
+    a.movi_2d_zero(16); a.movi_2d_zero(17)
     a.label(rem_i)
     a.ldp_q_post(0, 1, 8, 32)
     a.ldp_q_post(2, 3, 6, 32)
@@ -1140,6 +1146,7 @@ def emit_invert_spd(a: Asm) -> None:
 
 
 def emit_heapsort_f64(a: Asm) -> None:
+    """In-place heapsort with branchless left/right child selection (csel + fcsel)."""
     a.label("heapsort_f64")
     a.cmp_imm(1, 2); a.b_cond("lo", "hs_done")
     a.lsr_imm(2, 1, 1)
@@ -1152,17 +1159,14 @@ def emit_heapsort_f64(a: Asm) -> None:
     a.label(sift1)
     a.lsl_imm(4, 3, 1); a.add_imm(4, 4, 1)
     a.cmp_reg(4, 1); a.b_cond("hs", b_loop)
-    a.mov(5, 3)
-    a.ldr_d_reg(0, 0, 5, shift3=True); a.ldr_d_reg(1, 0, 4, shift3=True)
-    a.fcmp_d(0, 1); a.b_cond("ge", f"{sift1}_r")
-    a.mov(5, 4); a.fmov_dd(0, 1)
-    a.label(f"{sift1}_r")
-    a.add_imm(6, 4, 1); a.cmp_reg(6, 1); a.b_cond("hs", f"{sift1}_chk")
-    a.ldr_d_reg(2, 0, 6, shift3=True); a.fcmp_d(0, 2); a.b_cond("ge", f"{sift1}_chk")
-    a.mov(5, 6)
-    a.label(f"{sift1}_chk")
-    a.cmp_reg(5, 3); a.b_cond("eq", b_loop)
-    a.ldr_d_reg(0, 0, 3, shift3=True); a.ldr_d_reg(1, 0, 5, shift3=True)
+    a.add_imm(6, 4, 1); a.cmp_reg(6, 1); a.csel(6, 6, 4, "lo")
+    a.ldr_d_reg(0, 0, 3, shift3=True)
+    a.ldr_d_reg(1, 0, 4, shift3=True)
+    a.ldr_d_reg(2, 0, 6, shift3=True)
+    a.fcmp_d(2, 1)
+    a.csel(5, 6, 4, "gt")
+    a.fcsel_d(1, 2, 1, "gt")
+    a.fcmp_d(0, 1); a.b_cond("ge", b_loop)
     a.str_d_reg(1, 0, 3, shift3=True); a.str_d_reg(0, 0, 5, shift3=True)
     a.mov(3, 5); a.b(sift1)
 
@@ -1176,17 +1180,14 @@ def emit_heapsort_f64(a: Asm) -> None:
     a.label(sift2)
     a.lsl_imm(4, 3, 1); a.add_imm(4, 4, 1)
     a.cmp_reg(4, 2); a.b_cond("hs", f"{e_loop}_next")
-    a.mov(5, 3)
-    a.ldr_d_reg(0, 0, 5, shift3=True); a.ldr_d_reg(1, 0, 4, shift3=True)
-    a.fcmp_d(0, 1); a.b_cond("ge", f"{sift2}_r")
-    a.mov(5, 4); a.fmov_dd(0, 1)
-    a.label(f"{sift2}_r")
-    a.add_imm(6, 4, 1); a.cmp_reg(6, 2); a.b_cond("hs", f"{sift2}_chk")
-    a.ldr_d_reg(2, 0, 6, shift3=True); a.fcmp_d(0, 2); a.b_cond("ge", f"{sift2}_chk")
-    a.mov(5, 6)
-    a.label(f"{sift2}_chk")
-    a.cmp_reg(5, 3); a.b_cond("eq", f"{e_loop}_next")
-    a.ldr_d_reg(0, 0, 3, shift3=True); a.ldr_d_reg(1, 0, 5, shift3=True)
+    a.add_imm(6, 4, 1); a.cmp_reg(6, 2); a.csel(6, 6, 4, "lo")
+    a.ldr_d_reg(0, 0, 3, shift3=True)
+    a.ldr_d_reg(1, 0, 4, shift3=True)
+    a.ldr_d_reg(2, 0, 6, shift3=True)
+    a.fcmp_d(2, 1)
+    a.csel(5, 6, 4, "gt")
+    a.fcsel_d(1, 2, 1, "gt")
+    a.fcmp_d(0, 1); a.b_cond("ge", f"{e_loop}_next")
     a.str_d_reg(1, 0, 3, shift3=True); a.str_d_reg(0, 0, 5, shift3=True)
     a.mov(3, 5); a.b(sift2)
     a.label(f"{e_loop}_next")
@@ -1369,15 +1370,15 @@ def emit_eval_poisson(a: Asm) -> None:
     a.ldr_x(2, 19, WS_P_X_COL); a.ldr_x(4, 19, WS_P_ETA)
     a.bl("compute_eta_neon")
 
-    a.eor_16b(8, 8, 8); a.eor_16b(9, 9, 9)
-    a.adr(15, "CONST_BASE"); load_c(a, 10, "c_30"); load_c(a, 11, "c_neg30")
+    a.movi_2d_zero(8); a.movi_2d_zero(9)
+    a.adr(15, "CONST_BASE"); load_c_pair(a, 10, 11, "c_30", "c_neg30")
     a.ldr_x(24, 19, WS_N_PAD)
     a.ldr_x(0, 19, WS_Y_MAX); a.mov_imm64(1, TABLE_CAP)
     a.cmp_reg(0, 1); a.movz(2, 1); a.csel(28, 2, XZR, "ls")
     a.movz(25, 0)
     lp = a.uid("ep_i")
+    a.cbz(24, f"{lp}_done")
     a.label(lp)
-    a.cmp_reg(25, 24); a.b_cond("hs", f"{lp}_done")
     a.ldr_x(2, 19, WS_P_ETA); a.add_reg(2, 2, 25, lsl=3)
     a.ldp_q(0, 1, 2, 0)
     a.fmax_2d(0, 0, 11); a.fmin_2d(0, 0, 10)
@@ -1426,7 +1427,7 @@ def emit_eval_poisson(a: Asm) -> None:
     a.fmul_2d(24, 6, 0); a.fmul_2d(25, 7, 1)
     a.ldr_x(12, 19, WS_P_D2_EE); a.add_reg(12, 12, 25, lsl=3); a.stp_q(24, 25, 12, 0)
 
-    a.add_imm(25, 25, 4); a.b(lp)
+    a.add_imm(25, 25, 4); a.cmp_reg(25, 24); a.b_cond("lo", lp)
 
     a.label(f"{lp}_done")
     a.fadd_2d(8, 8, 9); a.faddp_d(8, 8)
@@ -1457,19 +1458,25 @@ def emit_eval_logit(a: Asm) -> None:
     a.ldr_x(2, 19, WS_P_X_COL); a.ldr_x(4, 19, WS_P_ETA)
     a.bl("compute_eta_neon")
 
-    a.eor_16b(8, 8, 8); a.eor_16b(9, 9, 9)  # ll accumulators
+    a.movi_2d_zero(8); a.movi_2d_zero(9)  # ll accumulators
     a.adr(15, "CONST_BASE")
-    load_c(a, 10, "c_35"); load_c(a, 11, "c_neg35")
+    load_c_pair(a, 10, 11, "c_35", "c_neg35")
     load_c(a, 12, "one");  load_c(a, 13, "zero")
 
-    a.ldr_x(24, 19, WS_N_PAD); a.movz(25, 0)
+    a.ldr_x(24, 19, WS_N_PAD); a.lsr_imm(24, 24, 2)
     lp = a.uid("elg_i")
+    a.cbz(24, f"{lp}_done")
+    # Hoist all array pointers into x8..x13 (preserved across exp_4d & log1p_4d!)
+    a.ldr_x(8, 19, WS_P_ETA)
+    a.ldr_x(9, 19, WS_P_D_DELTA)
+    a.ldr_x(10, 19, WS_P_Z_BIN)
+    a.ldr_x(11, 19, WS_P_D_ETA)
+    a.ldr_x(12, 19, WS_P_D2_EE)
+    a.mov(13, 20)             # w_ptr
     a.label(lp)
-    a.cmp_reg(25, 24); a.b_cond("hs", f"{lp}_done")
 
     # Clamp 4 etas, store clamped in v14/v15, compute em0/em1 = exp_4d(-|e|)
-    a.ldr_x(2, 19, WS_P_ETA); a.add_reg(2, 2, 25, lsl=3)
-    a.ldp_q(14, 15, 2, 0)
+    a.ldp_q_post(14, 15, 8, 32)
     a.fmax_2d(14, 14, 11); a.fmin_2d(14, 14, 10)
     a.fmax_2d(15, 15, 11); a.fmin_2d(15, 15, 10)
     a.fabs_2d(0, 14); a.fneg_2d(0, 0)
@@ -1477,9 +1484,9 @@ def emit_eval_logit(a: Asm) -> None:
     a.bl("exp_4d")            # v0=em0, v1=em1
 
     # Save em0, em1 into WS_P_D_DELTA (unused by Logit!) and run log1p_4d(em0, em1)
-    a.ldr_x(3, 19, WS_P_D_DELTA); a.stp_q(0, 1, 3, 0)
+    a.stp_q(0, 1, 9, 0)
     a.bl("log1p_4d")          # v0=L0, v1=L1
-    a.ldr_x(3, 19, WS_P_D_DELTA); a.ldp_q(2, 3, 3, 0)  # v2=em0, v3=em1
+    a.ldp_q(2, 3, 9, 0)       # v2=em0, v3=em1
 
     # p0, p1 = (e>=0 ? 1 : em) / (1 + em)
     a.fcmge_2d(4, 14, 13); a.fcmge_2d(5, 15, 13)
@@ -1492,8 +1499,8 @@ def emit_eval_logit(a: Asm) -> None:
     a.fmax_2d(16, 14, 13); a.fmax_2d(17, 15, 13)
 
     # Load w0,w1 -> v18,v19 and z0,z1 -> v20,v21
-    a.add_reg(4, 20, 25, lsl=3); a.ldp_q(18, 19, 4, 0)
-    a.ldr_x(4, 19, WS_P_Z_BIN); a.add_reg(4, 4, 25, lsl=3); a.ldp_q(20, 21, 4, 0)
+    a.ldp_q_post(18, 19, 13, 32)
+    a.ldp_q_post(20, 21, 10, 32)
 
     # ll += w * (z*e - pos_e - log1p(em))
     a.fmul_2d(22, 20, 14); a.fsub_2d(22, 22, 16); a.fsub_2d(22, 22, 0)
@@ -1503,14 +1510,14 @@ def emit_eval_logit(a: Asm) -> None:
     # d_eta = w * (z - p)
     a.fsub_2d(24, 20, 6); a.fmul_2d(24, 18, 24)
     a.fsub_2d(25, 21, 7); a.fmul_2d(25, 19, 25)
-    a.ldr_x(4, 19, WS_P_D_ETA); a.add_reg(4, 4, 25, lsl=3); a.stp_q(24, 25, 4, 0)
+    a.stp_q_post(24, 25, 11, 32)
 
     # d2_ee = w * p * (1 - p)
     a.fsub_2d(26, 12, 6); a.fmul_2d(26, 6, 26); a.fmul_2d(26, 18, 26)
     a.fsub_2d(27, 12, 7); a.fmul_2d(27, 7, 27); a.fmul_2d(27, 19, 27)
-    a.ldr_x(4, 19, WS_P_D2_EE); a.add_reg(4, 4, 25, lsl=3); a.stp_q(26, 27, 4, 0)
+    a.stp_q_post(26, 27, 12, 32)
 
-    a.add_imm(25, 25, 4); a.b(lp)
+    a.subs_imm(24, 24, 1); a.b_cond("ne", lp)
 
     a.label(f"{lp}_done")
     a.fadd_2d(8, 8, 9); a.faddp_d(8, 8)
@@ -1553,47 +1560,104 @@ def emit_eval_nb2(a: Asm) -> None:
     a.bl("compute_eta_neon")
 
     # v8 = ll, v9 = gd, v10 = nh_dd
-    a.eor_16b(8, 8, 8); a.eor_16b(9, 9, 9); a.eor_16b(10, 10, 10)
+    a.movi_2d_zero(8); a.movi_2d_zero(9); a.movi_2d_zero(10)
     a.ldr_x(25, 19, WS_N_PAD)
-    # Check fast-path flag: x28 = (y_max <= TABLE_CAP) ? 1 : 0
-    a.ldr_x(0, 19, WS_Y_MAX); a.mov_imm64(1, TABLE_CAP)
-    a.cmp_reg(0, 1); a.movz(2, 1); a.csel(28, 2, XZR, "ls")
-    a.movz(26, 0)             # i = 0
-
     lp = a.uid("enb_i")
-    a.label(lp)
-    a.cmp_reg(26, 25); a.b_cond("hs", f"{lp}_done")
+    lp_fast = a.uid("enb_fast")
+    a.cbz(25, f"{lp}_done")
+    # Dispatch ONCE before loop: fast L1-table path (hoisted ptrs in x0..x10) vs slow large-y path
+    a.ldr_x(0, 19, WS_Y_MAX); a.mov_imm64(1, TABLE_CAP)
+    a.cmp_reg(0, 1); a.b_cond("hi", f"{lp}_slow_entry")
 
-    # Load & clamp 4 etas, store clamped back to WS_P_ETA, compute mu0, mu1 via exp_4d!
+    # ---- Fast path (y_max <= TABLE_CAP): zero [x19] reloads, zero BL calls, 1-branch loop ----
+    a.ldr_x(0, 19, WS_P_ETA)
+    a.ldr_x(1, 19, WS_P_Y_INT)
+    a.mov(2, 21)              # w_ptr
+    a.ldr_x(3, 19, WS_P_Y)
+    a.ldr_x(4, 19, WS_P_D_ETA)
+    a.ldr_x(5, 19, WS_P_D_DELTA)
+    a.ldr_x(6, 19, WS_P_D2_EE)
+    a.ldr_x(7, 19, WS_P_D2_ED)
+    a.ldr_x(8, 19, WS_P_A0)
+    a.ldr_x(9, 19, WS_P_A1)
+    a.ldr_x(10, 19, WS_P_A2)
+    a.lsr_imm(11, 25, 2)      # count = Np / 4
+
+    a.label(lp_fast)
+    a.ldp_q(0, 1, 0, 0)
+    a.adr(15, "CONST_BASE"); load_c_pair(a, 16, 17, "c_30", "c_neg30")
+    a.fmax_2d(0, 0, 17); a.fmin_2d(0, 0, 16)
+    a.fmax_2d(1, 1, 17); a.fmin_2d(1, 1, 16)
+    a.stp_q(0, 1, 0, 0)
+    a.bl("exp_4d")            # v0=mu0, v1=mu1 (preserves x0..x14!)
+    a.mov_16b(11, 0); a.mov_16b(15, 1)
+    a.fmul_2d(0, 12, 11); a.fmul_2d(1, 12, 15)
+    a.bl("log1p_4d")          # v0=L0, v1=L1 (preserves x0..x14!)
+    a.stp_q(0, 1, SP, 224)
+
+    for half_idx, mu_reg, l_off in [(0, 11, 224), (2, 15, 240)]:
+        tag = f"{lp_fast}_h{half_idx}"
+        a.ldr_w(12, 1, half_idx * 4)
+        a.ldr_w(13, 1, (half_idx + 1) * 4)
+        a.ldr_d_reg(5, 8, 12, shift3=True); a.ldr_d_reg(0, 8, 13, shift3=True); a.ins_2d_elem(5, 1, 0, 0)
+        a.ldr_d_reg(6, 9, 12, shift3=True); a.ldr_d_reg(0, 9, 13, shift3=True); a.ins_2d_elem(6, 1, 0, 0)
+        a.ldr_d_reg(7, 10, 12, shift3=True); a.ldr_d_reg(0, 10, 13, shift3=True); a.ins_2d_elem(7, 1, 0, 0)
+        a.ldr_q(0, SP, l_off)
+        a.ldr_q_post(1, 2, 16)    # wi
+        a.ldr_q_post(2, 3, 16)    # yi
+        a.ldr_q_post(29, 0, 16)   # clamped e
+
+        a.fmul_2d(3, 12, mu_reg)
+        a.fadd_2d(4, 14, 3); a.fdiv_2d(4, 14, 4)
+        a.fsub_2d(16, 2, mu_reg)
+        a.mov_16b(17, 14); a.fmla_2d(17, 12, 2)
+        a.fmul_2d(18, 13, 0)
+
+        a.fmla_2d(5, 2, 29); a.fadd_2d(19, 2, 13); a.fmls_2d(5, 19, 0)
+        a.fmla_2d(8, 1, 5)
+
+        a.fmul_2d(20, 4, 16); a.fmul_2d(20, 1, 20)
+        a.str_q_post(20, 4, 16)
+
+        a.fadd_2d(21, 6, 18); a.fmul_2d(22, mu_reg, 17); a.fmls_2d(21, 22, 4)
+        a.fmul_2d(23, 1, 21)
+        a.str_q_post(23, 5, 16)
+        a.fadd_2d(9, 9, 23)
+
+        a.cbz(22, f"{tag}_end")
+        a.fmul_2d(24, 4, 4)
+        a.fmul_2d(25, 22, 24); a.fmul_2d(25, 1, 25)
+        a.str_q_post(25, 6, 16)
+
+        a.fmul_2d(26, 3, 16); a.fmul_2d(26, 26, 24); a.fmul_2d(27, 1, 26)
+        a.str_q_post(27, 7, 16)
+
+        a.fmla_2d(7, mu_reg, 4); a.fadd_2d(28, 18, 26); a.fsub_2d(28, 28, 7)
+        a.fmla_2d(10, 1, 28)
+        a.label(f"{tag}_end")
+
+    a.add_imm(1, 1, 16)
+    a.subs_imm(11, 11, 1); a.b_cond("ne", lp_fast)
+    a.b(f"{lp}_done")
+
+    # ---- Slow path (y_max > TABLE_CAP) ----
+    a.label(f"{lp}_slow_entry")
+    a.movz(26, 0)
+    a.label(lp)
     a.ldr_x(2, 19, WS_P_ETA); a.add_reg(2, 2, 26, lsl=3)
     a.ldp_q(0, 1, 2, 0)
-    a.adr(15, "CONST_BASE"); load_c(a, 16, "c_30"); load_c(a, 17, "c_neg30")
+    a.adr(15, "CONST_BASE"); load_c_pair(a, 16, 17, "c_30", "c_neg30")
     a.fmax_2d(0, 0, 17); a.fmin_2d(0, 0, 16)
     a.fmax_2d(1, 1, 17); a.fmin_2d(1, 1, 16)
     a.stp_q(0, 1, 2, 0)
-    a.bl("exp_4d")            # v0=mu0, v1=mu1
-    a.mov_16b(11, 0); a.mov_16b(15, 1)  # save mu0 in v11, mu1 in v15
+    a.bl("exp_4d")
+    a.mov_16b(11, 0); a.mov_16b(15, 1)
     a.fmul_2d(0, 12, 11); a.fmul_2d(1, 12, 15)
-    a.bl("log1p_4d")          # v0=L0, v1=L1
+    a.bl("log1p_4d")
     a.stp_q(0, 1, SP, 224)
 
-    # Process lane pair 0 (v11=mu0, SP+224=L0, idx=x26) and lane pair 1 (v15=mu1, SP+240=L1, idx=x26+2)
     for half_idx, mu_reg, l_off in [(0, 11, 224), (2, 15, 240)]:
         tag = f"{lp}_h{half_idx}"
-        # Fast direct L1 lookup when y_max <= TABLE_CAP (ZERO BL calls!)
-        a.cbz(28, f"{tag}_slow")
-        a.ldr_x(4, 19, WS_P_Y_INT); a.add_reg(4, 4, 26, lsl=2)
-        a.ldr_w(5, 4, half_idx * 4)
-        a.ldr_w(6, 4, (half_idx + 1) * 4)
-        a.ldr_x(7, 19, WS_P_A0)
-        a.ldr_d_reg(5, 7, 5, shift3=True); a.ldr_d_reg(0, 7, 6, shift3=True); a.ins_2d_elem(5, 1, 0, 0)
-        a.ldr_x(7, 19, WS_P_A1)
-        a.ldr_d_reg(6, 7, 5, shift3=True); a.ldr_d_reg(0, 7, 6, shift3=True); a.ins_2d_elem(6, 1, 0, 0)
-        a.ldr_x(7, 19, WS_P_A2)
-        a.ldr_d_reg(7, 7, 5, shift3=True); a.ldr_d_reg(0, 7, 6, shift3=True); a.ins_2d_elem(7, 1, 0, 0)
-        a.b(f"{tag}_got")
-
-        a.label(f"{tag}_slow")
         a.ldr_x(4, 19, WS_P_Y_INT); a.add_reg(4, 4, 26, lsl=2)
         a.ldr_w(0, 4, half_idx * 4); a.fmov_dd(0, 12); a.bl("get_a_terms")
         a.mov_16b(5, 0); a.mov_16b(6, 1); a.mov_16b(7, 2)
@@ -1601,20 +1665,19 @@ def emit_eval_nb2(a: Asm) -> None:
         a.ldr_w(0, 4, (half_idx + 1) * 4); a.fmov_dd(0, 12); a.bl("get_a_terms")
         a.ins_2d_elem(5, 1, 0, 0); a.ins_2d_elem(6, 1, 1, 0); a.ins_2d_elem(7, 1, 2, 0)
 
-        a.label(f"{tag}_got")
-        a.ldr_q(0, SP, l_off)     # L
-        a.add_reg(3, 21, 26, lsl=3); a.ldr_q(1, 3, half_idx * 8)  # wi
-        a.ldr_x(3, 19, WS_P_Y); a.add_reg(3, 3, 26, lsl=3); a.ldr_q(2, 3, half_idx * 8)  # yi
-        a.ldr_x(3, 19, WS_P_ETA); a.add_reg(3, 3, 26, lsl=3); a.ldr_q(29, 3, half_idx * 8)  # e
+        a.ldr_q(0, SP, l_off)
+        a.add_reg(3, 21, 26, lsl=3); a.ldr_q(1, 3, half_idx * 8)
+        a.ldr_x(3, 19, WS_P_Y); a.add_reg(3, 3, 26, lsl=3); a.ldr_q(2, 3, half_idx * 8)
+        a.ldr_x(3, 19, WS_P_ETA); a.add_reg(3, 3, 26, lsl=3); a.ldr_q(29, 3, half_idx * 8)
 
-        a.fmul_2d(3, 12, mu_reg)  # am = alpha * mu
-        a.fadd_2d(4, 14, 3); a.fdiv_2d(4, 14, 4)  # q = 1 / (1 + am)
-        a.fsub_2d(16, 2, mu_reg)  # ymm = y - mu
-        a.mov_16b(17, 14); a.fmla_2d(17, 12, 2)   # opay = 1 + alpha * y
-        a.fmul_2d(18, 13, 0)      # invaL = inv_a * L
+        a.fmul_2d(3, 12, mu_reg)
+        a.fadd_2d(4, 14, 3); a.fdiv_2d(4, 14, 4)
+        a.fsub_2d(16, 2, mu_reg)
+        a.mov_16b(17, 14); a.fmla_2d(17, 12, 2)
+        a.fmul_2d(18, 13, 0)
 
         a.fmla_2d(5, 2, 29); a.fadd_2d(19, 2, 13); a.fmls_2d(5, 19, 0)
-        a.fmla_2d(8, 1, 5)        # ll += w * ll_i
+        a.fmla_2d(8, 1, 5)
 
         a.fmul_2d(20, 4, 16); a.fmul_2d(20, 1, 20)
         a.ldr_x(3, 19, WS_P_D_ETA); a.add_reg(3, 3, 26, lsl=3); a.str_q(20, 3, half_idx * 8)
@@ -1636,7 +1699,7 @@ def emit_eval_nb2(a: Asm) -> None:
         a.fmla_2d(10, 1, 28)
         a.label(f"{tag}_end")
 
-    a.add_imm(26, 26, 4); a.b(lp)
+    a.add_imm(26, 26, 4); a.cmp_reg(26, 25); a.b_cond("lo", lp)
 
     a.label(f"{lp}_done")
     a.faddp_d(8, 8); a.faddp_d(9, 9); a.faddp_d(10, 10)
@@ -1693,79 +1756,217 @@ def emit_eval_ztnb2(a: Asm) -> None:
     a.mov(3, 20); a.ldr_x(4, 19, WS_P_ETA)
     a.bl("compute_eta_neon")
 
-    a.eor_16b(8, 8, 8); a.eor_16b(9, 9, 9); a.eor_16b(10, 10, 10)
+    a.movi_2d_zero(8); a.movi_2d_zero(9); a.movi_2d_zero(10)
     a.ldr_x(25, 19, WS_N_POS_PAD)
-    a.ldr_x(0, 19, WS_Y_MAX); a.mov_imm64(1, TABLE_CAP)
-    a.cmp_reg(0, 1); a.movz(2, 1); a.csel(28, 2, XZR, "ls")
-    a.movz(26, 0)
-
     lp = a.uid("ezt_i")
-    a.label(lp)
-    a.cmp_reg(26, 25); a.b_cond("hs", f"{lp}_done")
+    lp_fast = a.uid("ezt_fast")
+    a.cbz(25, f"{lp}_done")
+    a.ldr_x(0, 19, WS_Y_MAX); a.mov_imm64(1, TABLE_CAP)
+    a.cmp_reg(0, 1); a.b_cond("hi", f"{lp}_slow_entry")
 
-    # 1. Clamp 4 etas -> exp_4d -> mu0(v11), mu1(v15) -> log1p_4d -> L0,L1 -> u0,u1 -> p0_0,p0_1
+    # ---- Fast path (y_max <= TABLE_CAP): hoisted ptrs in x0..x10, 1-branch loop ----
+    a.ldr_x(0, 19, WS_P_ETA)
+    a.ldr_x(1, 19, WS_P_Y_POS_INT)
+    a.mov(2, 21)              # w_pos
+    a.ldr_x(3, 19, WS_P_Y_POS)
+    a.ldr_x(4, 19, WS_P_D_ETA)
+    a.ldr_x(5, 19, WS_P_D_DELTA)
+    a.ldr_x(6, 19, WS_P_D2_EE)
+    a.ldr_x(7, 19, WS_P_D2_ED)
+    a.ldr_x(8, 19, WS_P_A0)
+    a.ldr_x(9, 19, WS_P_A1)
+    a.ldr_x(10, 19, WS_P_A2)
+    a.lsr_imm(11, 25, 2)      # count = N_pos_pad / 4
+
+    a.label(lp_fast)
+    a.ldp_q(0, 1, 0, 0)
+    a.adr(15, "CONST_BASE"); load_c_pair(a, 16, 17, "c_30", "c_neg30")
+    a.fmax_2d(0, 0, 17); a.fmin_2d(0, 0, 16)
+    a.fmax_2d(1, 1, 17); a.fmin_2d(1, 1, 16)
+    a.stp_q(0, 1, 0, 0)
+    a.bl("exp_4d")
+    a.mov_16b(11, 0); a.mov_16b(15, 1)
+    a.fmul_2d(0, 12, 11); a.fmul_2d(1, 12, 15)
+    a.bl("log1p_4d")
+    a.stp_q(0, 1, SP, 224)
+    a.fmul_2d(0, 13, 0); a.fmul_2d(1, 13, 1)
+    a.stp_q(0, 1, SP, 256)
+    a.fneg_2d(0, 0); a.fneg_2d(1, 1)
+    a.bl("exp_4d")
+    a.stp_q(0, 1, SP, 288)
+
+    a.ldp_q(2, 3, SP, 256)
+    a.adr(15, "CONST_BASE")
+    load_c(a, 16, "c_40"); load_c(a, 17, "c_1e_4"); load_c(a, 18, "zero")
+    a.fcmgt_2d(4, 2, 16); a.fcmgt_2d(5, 3, 16)
+    a.fcmgt_2d(6, 17, 2); a.fcmgt_2d(7, 17, 3)
+    a.orr_16b(19, 4, 6);  a.orr_16b(20, 5, 7)
+    a.bit_16b(0, 18, 19); a.bit_16b(1, 18, 20)
+    a.fneg_2d(0, 0); a.fneg_2d(1, 1)
+    a.bl("log1p_4d")
+    a.fneg_2d(0, 0); a.fneg_2d(1, 1)
+    a.stp_q(0, 1, SP, 320)
+
+    a.ldp_q(0, 1, SP, 288)
+    a.ldp_q(2, 3, SP, 256)
+    a.adr(15, "CONST_BASE")
+    load_c(a, 16, "c_40"); load_c(a, 17, "c_1e_4"); load_c(a, 18, "zero")
+    a.fcmgt_2d(4, 2, 16); a.fcmgt_2d(5, 3, 16)
+    a.fcmgt_2d(6, 17, 2); a.fcmgt_2d(7, 17, 3)
+    a.orr_16b(19, 4, 6);  a.orr_16b(20, 5, 7)
+    a.fsub_2d(21, 14, 0); a.fsub_2d(22, 14, 1)
+    a.bit_16b(21, 14, 19); a.bit_16b(22, 14, 20)
+    a.fdiv_2d(21, 0, 21);  a.fdiv_2d(22, 1, 22)
+    a.bit_16b(21, 18, 4);  a.bit_16b(22, 18, 5)
+    a.stp_q(21, 22, SP, 288)
+    a.ldp_q(23, 24, SP, 320)
+    a.bit_16b(23, 18, 4);  a.bit_16b(24, 18, 5)
+    a.stp_q(23, 24, SP, 320)
+
+    a.orr_16b(25, 6, 7)
+    a.umov_x_2d(12, 25, 0); a.umov_x_2d(13, 25, 1); a.orr_reg(12, 12, 13)
+    a.cbz(12, f"{lp_fast}_notiny")
+
+    for half_idx, u_off, r_off, c_off in [(0, 256, 288, 320), (2, 272, 304, 336)]:
+        a.ldr_q(1, SP, u_off)
+        a.adr(15, "CONST_BASE")
+        load_c(a, 17, "c_1e_4"); load_c_pair(a, 20, 19, "e_c3", "e_c4"); load_c(a, 21, "half")
+        a.fcmgt_2d(3, 17, 1)
+        a.fmla_2d(20, 1, 19); a.fmla_2d(21, 1, 20); a.mov_16b(22, 14)
+        a.fmla_2d(22, 1, 21); a.fmul_2d(22, 1, 22)
+        a.mov_16b(23, 14); a.bit_16b(23, 22, 3)
+        a.fdiv_2d(24, 14, 23)
+        a.ldr_q(6, SP, r_off); a.bit_16b(6, 24, 3); a.str_q(6, SP, r_off)
+        a.fadd_2d(0, 14, 23); a.fdiv_2d(0, 0, 23)
+        a.bl("ln_2d")
+        a.ldr_q(1, SP, u_off); a.adr(15, "CONST_BASE"); load_c(a, 17, "c_1e_4"); a.fcmgt_2d(3, 17, 1)
+        a.ldr_q(7, SP, c_off); a.bit_16b(7, 0, 3); a.str_q(7, SP, c_off)
+
+    a.label(f"{lp_fast}_notiny")
+    for half_idx, mu_reg, l_off, u_off, r_off, c_off in [
+        (0, 11, 224, 256, 288, 320),
+        (2, 15, 240, 272, 304, 336),
+    ]:
+        tag = f"{lp_fast}_h{half_idx}"
+        a.ldr_w(12, 1, half_idx * 4); a.ldr_w(13, 1, (half_idx + 1) * 4)
+        a.ldr_d_reg(5, 8, 12, shift3=True); a.ldr_d_reg(0, 8, 13, shift3=True); a.ins_2d_elem(5, 1, 0, 0)
+        a.ldr_d_reg(6, 9, 12, shift3=True); a.ldr_d_reg(0, 9, 13, shift3=True); a.ins_2d_elem(6, 1, 0, 0)
+        a.ldr_d_reg(7, 10, 12, shift3=True); a.ldr_d_reg(0, 10, 13, shift3=True); a.ins_2d_elem(7, 1, 0, 0)
+
+        a.ldr_q(0, SP, l_off)
+        a.ldr_q_post(1, 2, 16)
+        a.ldr_q_post(2, 3, 16)
+        a.ldr_q_post(29, 0, 16)
+
+        a.fmul_2d(3, 12, mu_reg)
+        a.fadd_2d(4, 14, 3); a.fdiv_2d(4, 14, 4)
+        a.ldr_q(16, SP, c_off); a.ldr_q(17, SP, r_off); a.ldr_q(18, SP, u_off)
+
+        a.fmla_2d(5, 2, 29); a.fadd_2d(19, 2, 13); a.fmls_2d(5, 19, 0); a.fadd_2d(5, 5, 16)
+        a.fmla_2d(8, 1, 5)
+
+        a.fmul_2d(19, mu_reg, 4)
+        a.fsub_2d(20, 19, 18)
+        a.fsub_2d(21, 2, mu_reg)
+        a.mov_16b(22, 14); a.fmla_2d(22, 12, 2)
+
+        a.fmul_2d(23, 4, 21); a.fmls_2d(23, 17, 19); a.fmul_2d(23, 1, 23)
+        a.str_q_post(23, 4, 16)
+
+        a.fadd_2d(24, 6, 18); a.fmul_2d(25, 19, 22); a.fsub_2d(24, 24, 25)
+        a.fmls_2d(24, 17, 20); a.fmul_2d(24, 1, 24)
+        a.str_q_post(24, 5, 16)
+        a.fadd_2d(9, 9, 24)
+
+        a.cbz(22, f"{tag}_end")
+        a.fmul_2d(26, 4, 4)
+        a.fmul_2d(27, mu_reg, 26)
+        a.fmul_2d(28, 3, 27); a.fneg_2d(28, 28)
+        a.fsub_2d(29, 18, 19); a.fadd_2d(29, 29, 28)
+        a.fadd_2d(30, 14, 17); a.fmul_2d(30, 17, 30)
+
+        a.fmul_2d(5, 27, 22); a.fneg_2d(5, 5)
+        a.fmul_2d(6, 3, 21); a.fmul_2d(6, 6, 26); a.fneg_2d(6, 6)
+        a.fadd_2d(7, 7, 19); a.fsub_2d(7, 7, 18); a.fadd_2d(7, 7, 6)
+
+        a.fmls_2d(5, 17, 27); a.fmul_2d(31, 19, 19); a.fmla_2d(5, 30, 31)
+        a.fmul_2d(5, 1, 5); a.fneg_2d(5, 5)
+        a.str_q_post(5, 6, 16)
+
+        a.fmls_2d(6, 17, 28); a.fmul_2d(31, 19, 20); a.fmla_2d(6, 30, 31)
+        a.fmul_2d(6, 1, 6); a.fneg_2d(6, 6)
+        a.str_q_post(6, 7, 16)
+
+        a.fmls_2d(7, 17, 29); a.fmul_2d(31, 20, 20); a.fmla_2d(7, 30, 31)
+        a.fmls_2d(10, 1, 7)
+        a.label(f"{tag}_end")
+
+    a.add_imm(1, 1, 16)
+    a.subs_imm(11, 11, 1); a.b_cond("ne", lp_fast)
+    a.b(f"{lp}_done")
+
+    # ---- Slow path (y_max > TABLE_CAP) ----
+    a.label(f"{lp}_slow_entry")
+    a.movz(26, 0)
+    a.label(lp)
     a.ldr_x(2, 19, WS_P_ETA); a.add_reg(2, 2, 26, lsl=3)
     a.ldp_q(0, 1, 2, 0)
-    a.adr(15, "CONST_BASE"); load_c(a, 16, "c_30"); load_c(a, 17, "c_neg30")
+    a.adr(15, "CONST_BASE"); load_c_pair(a, 16, 17, "c_30", "c_neg30")
     a.fmax_2d(0, 0, 17); a.fmin_2d(0, 0, 16)
     a.fmax_2d(1, 1, 17); a.fmin_2d(1, 1, 16)
     a.stp_q(0, 1, 2, 0)
     a.bl("exp_4d")
-    a.mov_16b(11, 0); a.mov_16b(15, 1)  # mu0, mu1
+    a.mov_16b(11, 0); a.mov_16b(15, 1)
     a.fmul_2d(0, 12, 11); a.fmul_2d(1, 12, 15)
     a.bl("log1p_4d")
-    a.stp_q(0, 1, SP, 224)    # L0, L1
+    a.stp_q(0, 1, SP, 224)
     a.fmul_2d(0, 13, 0); a.fmul_2d(1, 13, 1)
-    a.stp_q(0, 1, SP, 256)    # u0, u1
+    a.stp_q(0, 1, SP, 256)
     a.fneg_2d(0, 0); a.fneg_2d(1, 1)
-    a.bl("exp_4d")            # v0=p0_0, v1=p0_1
-    a.stp_q(0, 1, SP, 288)    # temp save p0_0, p0_1
+    a.bl("exp_4d")
+    a.stp_q(0, 1, SP, 288)
 
-    # 2. Compute c_val = -log1p(-safe_p0) in 4-wide!
-    a.ldp_q(2, 3, SP, 256)    # u0, u1
+    a.ldp_q(2, 3, SP, 256)
     a.adr(15, "CONST_BASE")
     load_c(a, 16, "c_40"); load_c(a, 17, "c_1e_4"); load_c(a, 18, "zero")
-    a.fcmgt_2d(4, 2, 16); a.fcmgt_2d(5, 3, 16)  # m_big0, m_big1
-    a.fcmgt_2d(6, 17, 2); a.fcmgt_2d(7, 17, 3)  # m_tiny0, m_tiny1
-    a.orr_16b(19, 4, 6);  a.orr_16b(20, 5, 7)   # m_spec0, m_spec1
-    a.bit_16b(0, 18, 19); a.bit_16b(1, 18, 20)  # safe_p0 = spec ? 0 : p0
+    a.fcmgt_2d(4, 2, 16); a.fcmgt_2d(5, 3, 16)
+    a.fcmgt_2d(6, 17, 2); a.fcmgt_2d(7, 17, 3)
+    a.orr_16b(19, 4, 6);  a.orr_16b(20, 5, 7)
+    a.bit_16b(0, 18, 19); a.bit_16b(1, 18, 20)
     a.fneg_2d(0, 0); a.fneg_2d(1, 1)
     a.bl("log1p_4d")
-    a.fneg_2d(0, 0); a.fneg_2d(1, 1)            # c_gen0, c_gen1
+    a.fneg_2d(0, 0); a.fneg_2d(1, 1)
     a.stp_q(0, 1, SP, 320)
 
-    # 3. Compute R0, R1 and check if ANY lane is tiny (almost never on real data — branch skips 2 ln_2d calls!)
-    a.ldp_q(0, 1, SP, 288)    # p0_0, p0_1
-    a.ldp_q(2, 3, SP, 256)    # u0, u1
+    a.ldp_q(0, 1, SP, 288)
+    a.ldp_q(2, 3, SP, 256)
     a.adr(15, "CONST_BASE")
     load_c(a, 16, "c_40"); load_c(a, 17, "c_1e_4"); load_c(a, 18, "zero")
-    a.fcmgt_2d(4, 2, 16); a.fcmgt_2d(5, 3, 16)  # m_big
-    a.fcmgt_2d(6, 17, 2); a.fcmgt_2d(7, 17, 3)  # m_tiny
-    a.orr_16b(19, 4, 6);  a.orr_16b(20, 5, 7)   # m_spec
-    a.fsub_2d(21, 14, 0); a.fsub_2d(22, 14, 1)  # omp
+    a.fcmgt_2d(4, 2, 16); a.fcmgt_2d(5, 3, 16)
+    a.fcmgt_2d(6, 17, 2); a.fcmgt_2d(7, 17, 3)
+    a.orr_16b(19, 4, 6);  a.orr_16b(20, 5, 7)
+    a.fsub_2d(21, 14, 0); a.fsub_2d(22, 14, 1)
     a.bit_16b(21, 14, 19); a.bit_16b(22, 14, 20)
-    a.fdiv_2d(21, 0, 21);  a.fdiv_2d(22, 1, 22) # R_gen0, R_gen1
-    a.bit_16b(21, 18, 4);  a.bit_16b(22, 18, 5) # big -> 0
-    a.stp_q(21, 22, SP, 288)  # store R0, R1
+    a.fdiv_2d(21, 0, 21);  a.fdiv_2d(22, 1, 22)
+    a.bit_16b(21, 18, 4);  a.bit_16b(22, 18, 5)
+    a.stp_q(21, 22, SP, 288)
     a.ldp_q(23, 24, SP, 320)
-    a.bit_16b(23, 18, 4);  a.bit_16b(24, 18, 5) # big -> c=0
+    a.bit_16b(23, 18, 4);  a.bit_16b(24, 18, 5)
     a.stp_q(23, 24, SP, 320)
 
-    # Fast check: if (m_tiny0 | m_tiny1) == 0, skip tiny Taylor+ln!
     a.orr_16b(25, 6, 7)
     a.umov_x_2d(0, 25, 0); a.umov_x_2d(1, 25, 1); a.orr_reg(0, 0, 1)
     a.cbz(0, f"{lp}_notiny")
 
-    # Rare tiny-u exact path (for u < 1e-4)
     for half_idx, u_off, r_off, c_off in [(0, 256, 288, 320), (2, 272, 304, 336)]:
         a.ldr_q(1, SP, u_off)
         a.adr(15, "CONST_BASE")
         load_c(a, 17, "c_1e_4"); load_c(a, 19, "e_c4"); load_c(a, 20, "e_c3"); load_c(a, 21, "half")
-        a.fcmgt_2d(3, 17, 1)  # m_tiny
+        a.fcmgt_2d(3, 17, 1)
         a.fmla_2d(20, 1, 19); a.fmla_2d(21, 1, 20); a.mov_16b(22, 14)
-        a.fmla_2d(22, 1, 21); a.fmul_2d(22, 1, 22)  # em1
-        a.mov_16b(23, 14); a.bit_16b(23, 22, 3)     # safe_em1
-        a.fdiv_2d(24, 14, 23) # R_tiny
+        a.fmla_2d(22, 1, 21); a.fmul_2d(22, 1, 22)
+        a.mov_16b(23, 14); a.bit_16b(23, 22, 3)
+        a.fdiv_2d(24, 14, 23)
         a.ldr_q(6, SP, r_off); a.bit_16b(6, 24, 3); a.str_q(6, SP, r_off)
         a.fadd_2d(0, 14, 23); a.fdiv_2d(0, 0, 23)
         a.bl("ln_2d")
@@ -1773,24 +1974,11 @@ def emit_eval_ztnb2(a: Asm) -> None:
         a.ldr_q(7, SP, c_off); a.bit_16b(7, 0, 3); a.str_q(7, SP, c_off)
 
     a.label(f"{lp}_notiny")
-    # 4. Accumulate LL, score, Hessian for both pairs (half_idx = 0 and 2)
     for half_idx, mu_reg, l_off, u_off, r_off, c_off in [
         (0, 11, 224, 256, 288, 320),
         (2, 15, 240, 272, 304, 336),
     ]:
         tag = f"{lp}_h{half_idx}"
-        a.cbz(28, f"{tag}_slow")
-        a.ldr_x(4, 19, WS_P_Y_POS_INT); a.add_reg(4, 4, 26, lsl=2)
-        a.ldr_w(5, 4, half_idx * 4); a.ldr_w(6, 4, (half_idx + 1) * 4)
-        a.ldr_x(7, 19, WS_P_A0)
-        a.ldr_d_reg(5, 7, 5, shift3=True); a.ldr_d_reg(0, 7, 6, shift3=True); a.ins_2d_elem(5, 1, 0, 0)
-        a.ldr_x(7, 19, WS_P_A1)
-        a.ldr_d_reg(6, 7, 5, shift3=True); a.ldr_d_reg(0, 7, 6, shift3=True); a.ins_2d_elem(6, 1, 0, 0)
-        a.ldr_x(7, 19, WS_P_A2)
-        a.ldr_d_reg(7, 7, 5, shift3=True); a.ldr_d_reg(0, 7, 6, shift3=True); a.ins_2d_elem(7, 1, 0, 0)
-        a.b(f"{tag}_got")
-
-        a.label(f"{tag}_slow")
         a.ldr_x(4, 19, WS_P_Y_POS_INT); a.add_reg(4, 4, 26, lsl=2)
         a.ldr_w(0, 4, half_idx * 4); a.fmov_dd(0, 12); a.bl("get_a_terms")
         a.mov_16b(5, 0); a.mov_16b(6, 1); a.mov_16b(7, 2)
@@ -1798,23 +1986,22 @@ def emit_eval_ztnb2(a: Asm) -> None:
         a.ldr_w(0, 4, (half_idx + 1) * 4); a.fmov_dd(0, 12); a.bl("get_a_terms")
         a.ins_2d_elem(5, 1, 0, 0); a.ins_2d_elem(6, 1, 1, 0); a.ins_2d_elem(7, 1, 2, 0)
 
-        a.label(f"{tag}_got")
         a.ldr_q(0, SP, l_off)
-        a.add_reg(3, 21, 26, lsl=3); a.ldr_q(1, 3, half_idx * 8)  # wi
-        a.ldr_x(3, 19, WS_P_Y_POS); a.add_reg(3, 3, 26, lsl=3); a.ldr_q(2, 3, half_idx * 8)  # yi
-        a.ldr_x(3, 19, WS_P_ETA); a.add_reg(3, 3, 26, lsl=3); a.ldr_q(29, 3, half_idx * 8)  # e
+        a.add_reg(3, 21, 26, lsl=3); a.ldr_q(1, 3, half_idx * 8)
+        a.ldr_x(3, 19, WS_P_Y_POS); a.add_reg(3, 3, 26, lsl=3); a.ldr_q(2, 3, half_idx * 8)
+        a.ldr_x(3, 19, WS_P_ETA); a.add_reg(3, 3, 26, lsl=3); a.ldr_q(29, 3, half_idx * 8)
 
         a.fmul_2d(3, 12, mu_reg)
-        a.fadd_2d(4, 14, 3); a.fdiv_2d(4, 14, 4)  # q
+        a.fadd_2d(4, 14, 3); a.fdiv_2d(4, 14, 4)
         a.ldr_q(16, SP, c_off); a.ldr_q(17, SP, r_off); a.ldr_q(18, SP, u_off)
 
         a.fmla_2d(5, 2, 29); a.fadd_2d(19, 2, 13); a.fmls_2d(5, 19, 0); a.fadd_2d(5, 5, 16)
         a.fmla_2d(8, 1, 5)
 
-        a.fmul_2d(19, mu_reg, 4)  # ue
-        a.fsub_2d(20, 19, 18)     # ud
-        a.fsub_2d(21, 2, mu_reg)  # ymm
-        a.mov_16b(22, 14); a.fmla_2d(22, 12, 2)   # opay
+        a.fmul_2d(19, mu_reg, 4)
+        a.fsub_2d(20, 19, 18)
+        a.fsub_2d(21, 2, mu_reg)
+        a.mov_16b(22, 14); a.fmla_2d(22, 12, 2)
 
         a.fmul_2d(23, 4, 21); a.fmls_2d(23, 17, 19); a.fmul_2d(23, 1, 23)
         a.ldr_x(3, 19, WS_P_D_ETA); a.add_reg(3, 3, 26, lsl=3); a.str_q(23, 3, half_idx * 8)
@@ -1827,9 +2014,9 @@ def emit_eval_ztnb2(a: Asm) -> None:
         a.cbz(22, f"{tag}_end")
         a.fmul_2d(26, 4, 4)
         a.fmul_2d(27, mu_reg, 26)
-        a.fmul_2d(28, 3, 27); a.fneg_2d(28, 28)   # ued
-        a.fsub_2d(29, 18, 19); a.fadd_2d(29, 29, 28)  # udd
-        a.fadd_2d(30, 14, 17); a.fmul_2d(30, 17, 30)  # R1
+        a.fmul_2d(28, 3, 27); a.fneg_2d(28, 28)
+        a.fsub_2d(29, 18, 19); a.fadd_2d(29, 29, 28)
+        a.fadd_2d(30, 14, 17); a.fmul_2d(30, 17, 30)
 
         a.fmul_2d(5, 27, 22); a.fneg_2d(5, 5)
         a.fmul_2d(6, 3, 21); a.fmul_2d(6, 6, 26); a.fneg_2d(6, 6)
@@ -1847,7 +2034,7 @@ def emit_eval_ztnb2(a: Asm) -> None:
         a.fmls_2d(10, 1, 7)
         a.label(f"{tag}_end")
 
-    a.add_imm(26, 26, 4); a.b(lp)
+    a.add_imm(26, 26, 4); a.cmp_reg(26, 25); a.b_cond("lo", lp)
 
     a.label(f"{lp}_done")
     a.faddp_d(8, 8); a.faddp_d(9, 9); a.faddp_d(10, 10)
@@ -2527,24 +2714,24 @@ def emit_eval_hurdle_pm_vec(a: Asm) -> None:
     a.adr(15, "CONST_BASE"); load_c(a, 15, "one")
     a.fdiv_2d(14, 15, 13)     # inv_a
 
-    a.movz(25, 0)
+    a.lsr_imm(20, 20, 2)
     lp = a.uid("hpm_i")
+    a.cbz(20, f"{lp}_done")
     a.label(lp)
-    a.cmp_reg(25, 20); a.b_cond("hs", f"{lp}_done")
 
     # 4-wide p = 1 / (1 + exp(-eg))
-    a.add_reg(2, 21, 25, lsl=3); a.ldp_q(0, 1, 2, 0)
-    a.adr(15, "CONST_BASE"); load_c(a, 16, "c_35"); load_c(a, 17, "c_neg35")
+    a.ldp_q_post(0, 1, 21, 32)
+    a.adr(15, "CONST_BASE"); load_c_pair(a, 16, 17, "c_35", "c_neg35")
     a.fmax_2d(0, 0, 17); a.fmin_2d(0, 0, 16); a.fneg_2d(0, 0)
     a.fmax_2d(1, 1, 17); a.fmin_2d(1, 1, 16); a.fneg_2d(1, 1)
     a.bl("exp_4d")
     a.fadd_2d(0, 15, 0); a.fdiv_2d(0, 15, 0)
     a.fadd_2d(1, 15, 1); a.fdiv_2d(1, 15, 1)
-    a.add_reg(2, 23, 25, lsl=3); a.stp_q(0, 1, 2, 0)
+    a.stp_q_post(0, 1, 23, 32)
 
     # 4-wide mu, u, p0
-    a.add_reg(2, 22, 25, lsl=3); a.ldp_q(0, 1, 2, 0)
-    a.adr(15, "CONST_BASE"); load_c(a, 16, "c_30"); load_c(a, 17, "c_neg30")
+    a.ldp_q_post(0, 1, 22, 32)
+    a.adr(15, "CONST_BASE"); load_c_pair(a, 16, 17, "c_30", "c_neg30")
     a.fmax_2d(0, 0, 17); a.fmin_2d(0, 0, 16)
     a.fmax_2d(1, 1, 17); a.fmin_2d(1, 1, 16)
     a.bl("exp_4d")
@@ -2557,10 +2744,10 @@ def emit_eval_hurdle_pm_vec(a: Asm) -> None:
     a.bl("exp_4d")            # v0=p0_0, v1=p0_1
 
     a.adr(15, "CONST_BASE")
-    load_c(a, 16, "c_40"); load_c(a, 17, "c_1e_4"); load_c(a, 23, "e_c3"); load_c(a, 24, "half")
-    for half_idx, p0_reg, mu_off, u_off, out_off in [
-        (0, 0, 192, 224, 0),
-        (2, 1, 208, 240, 16),
+    load_c(a, 16, "c_40"); load_c(a, 17, "c_1e_4"); load_c_pair(a, 24, 23, "half", "e_c3")
+    for half_idx, p0_reg, mu_off, u_off in [
+        (0, 0, 192, 224),
+        (2, 1, 208, 240),
     ]:
         a.ldr_q(2, SP, mu_off)
         a.ldr_q(7, SP, u_off)
@@ -2572,9 +2759,9 @@ def emit_eval_hurdle_pm_vec(a: Asm) -> None:
         a.fdiv_2d(27, 15, 27); a.fadd_2d(27, 15, 27); a.fmul_2d(27, 2, 27)
         a.bit_16b(22, 27, 6)
         a.bit_16b(22, 2, 5)
-        a.add_reg(3, 24, 25, lsl=3); a.str_q(22, 3, out_off)
+        a.str_q_post(22, 24, 16)
 
-    a.add_imm(25, 25, 4); a.b(lp)
+    a.subs_imm(20, 20, 1); a.b_cond("ne", lp)
 
     a.label(f"{lp}_done")
     a.ldp_q(8, 9, SP, 64); a.ldp_q(10, 11, SP, 96); a.ldp_q(12, 13, SP, 128); a.ldp_q(14, 15, SP, 160)
@@ -2599,19 +2786,19 @@ def emit_eval_hurdle_contrast_4d(a: Asm) -> None:
     a.dup_2d_elem(10, 0, 0)   # gamma_k
     a.dup_2d_elem(11, 1, 0)   # beta_k
     a.dup_2d_elem(12, 2, 0)   # alpha
-    a.adr(15, "CONST_BASE"); load_c(a, 14, "one"); load_c(a, 15, "half")
+    a.adr(15, "CONST_BASE"); load_c_pair(a, 14, 15, "one", "half")
     a.fdiv_2d(13, 14, 12)     # inv_a
-    a.eor_16b(8, 8, 8); a.eor_16b(9, 9, 9)
+    a.movi_2d_zero(8); a.movi_2d_zero(9)
 
-    a.movz(26, 0)
+    a.lsr_imm(20, 20, 2)
     lp = a.uid("hct_i")
+    a.cbz(20, f"{lp}_done")
     a.label(lp)
-    a.cmp_reg(26, 20); a.b_cond("hs", f"{lp}_done")
 
     # 4-wide p1 = expit(clamp(eg0 + gamma_k, -35, 35))
-    a.add_reg(2, 22, 26, lsl=3); a.ldp_q(0, 1, 2, 0)
+    a.ldp_q_post(0, 1, 22, 32)
     a.fadd_2d(0, 0, 10); a.fadd_2d(1, 1, 10)
-    a.adr(15, "CONST_BASE"); load_c(a, 16, "c_35"); load_c(a, 17, "c_neg35")
+    a.adr(15, "CONST_BASE"); load_c_pair(a, 16, 17, "c_35", "c_neg35")
     a.fmax_2d(0, 0, 17); a.fmin_2d(0, 0, 16); a.fneg_2d(0, 0)
     a.fmax_2d(1, 1, 17); a.fmin_2d(1, 1, 16); a.fneg_2d(1, 1)
     a.bl("exp_4d")
@@ -2620,9 +2807,9 @@ def emit_eval_hurdle_contrast_4d(a: Asm) -> None:
     a.stp_q(0, 1, SP, 208)
 
     # 4-wide mu1, u1, p0_zt
-    a.add_reg(2, 23, 26, lsl=3); a.ldp_q(0, 1, 2, 0)
+    a.ldp_q_post(0, 1, 23, 32)
     a.fadd_2d(0, 0, 11); a.fadd_2d(1, 1, 11)
-    a.adr(15, "CONST_BASE"); load_c(a, 16, "c_30"); load_c(a, 17, "c_neg30")
+    a.adr(15, "CONST_BASE"); load_c_pair(a, 16, 17, "c_30", "c_neg30")
     a.fmax_2d(0, 0, 17); a.fmin_2d(0, 0, 16)
     a.fmax_2d(1, 1, 17); a.fmin_2d(1, 1, 16)
     a.bl("exp_4d")
@@ -2651,9 +2838,9 @@ def emit_eval_hurdle_contrast_4d(a: Asm) -> None:
         a.fdiv_2d(26, 14, 26); a.fadd_2d(26, 14, 26); a.fmul_2d(26, 2, 26)
         a.bit_16b(22, 26, 6); a.bit_16b(22, 2, 5)  # v22 = m1
 
-        a.add_reg(4, 21, 26, lsl=3); a.ldr_q(4, 4, half_idx * 8)   # wi
-        a.add_reg(5, 24, 26, lsl=3); a.ldr_q(27, 5, half_idx * 8)  # p0
-        a.add_reg(6, 25, 26, lsl=3); a.ldr_q(28, 6, half_idx * 8)  # m0
+        a.ldr_q_post(4, 21, 16)   # wi
+        a.ldr_q_post(27, 24, 16)  # p0
+        a.ldr_q_post(28, 25, 16)  # m0
 
         a.fsub_2d(29, 3, 27)      # p1 - p0
         a.fadd_2d(30, 22, 28)     # m1 + m0
@@ -2665,7 +2852,7 @@ def emit_eval_hurdle_contrast_4d(a: Asm) -> None:
         a.fmul_2d(29, 29, 30); a.fmul_2d(29, 29, 15)
         a.fmla_2d(9, 4, 29)
 
-    a.add_imm(26, 26, 4); a.b(lp)
+    a.subs_imm(20, 20, 1); a.b_cond("ne", lp)
 
     a.label(f"{lp}_done")
     a.faddp_d(0, 8); a.faddp_d(1, 9)
@@ -2690,13 +2877,13 @@ def emit_compute_nb2_ames(a: Asm) -> None:
     a.mov(3, 21); a.ldr_x(4, 19, WS_P_ETA); a.bl("compute_eta_neon")
 
     # Pass 1: store w*mu into WS_P_D2_EE, sum sw(v8) and sum w*mu(v9)
-    a.eor_16b(8, 8, 8); a.eor_16b(9, 9, 9)
+    a.movi_2d_zero(8); a.movi_2d_zero(9)
     a.ldr_x(23, 19, WS_N_PAD); a.movz(24, 0)
     lp1 = a.uid("nba_p1")
+    a.cbz(23, f"{lp1}_end")
     a.label(lp1)
-    a.cmp_reg(24, 23); a.b_cond("hs", f"{lp1}_end")
     a.ldr_x(2, 19, WS_P_ETA); a.add_reg(2, 2, 24, lsl=3); a.ldp_q(0, 1, 2, 0)
-    a.adr(15, "CONST_BASE"); load_c(a, 16, "c_30"); load_c(a, 17, "c_neg30")
+    a.adr(15, "CONST_BASE"); load_c_pair(a, 16, 17, "c_30", "c_neg30")
     a.fmax_2d(0, 0, 17); a.fmin_2d(0, 0, 16)
     a.fmax_2d(1, 1, 17); a.fmin_2d(1, 1, 16)
     a.bl("exp_4d")
@@ -2705,7 +2892,7 @@ def emit_compute_nb2_ames(a: Asm) -> None:
     a.fmul_2d(4, 2, 0); a.fmul_2d(5, 3, 1)
     a.fadd_2d(9, 9, 4); a.fadd_2d(9, 9, 5)
     a.ldr_x(2, 19, WS_P_D2_EE); a.add_reg(2, 2, 24, lsl=3); a.stp_q(4, 5, 2, 0)
-    a.add_imm(24, 24, 4); a.b(lp1)
+    a.add_imm(24, 24, 4); a.cmp_reg(24, 23); a.b_cond("lo", lp1)
     a.label(f"{lp1}_end")
     a.faddp_d(8, 8); a.faddp_d(9, 9)
     a.fdiv_d(10, 9, 8)        # d10 = mean_ey_nb2
@@ -2754,39 +2941,39 @@ def emit_compute_nb2_ames(a: Asm) -> None:
     a.ldr_x(6, 19, WS_P_TMP_EG0)
     a.ldr_x(7, 19, WS_P_X_COL); a.mul(4, 5, 23); a.add_reg(7, 7, 4, lsl=3)
     a.movz(4, 0)
+    a.cbz(23, f"{lm_nb}_nx")
     a.label(lmi_nb)
-    a.cmp_reg(4, 23); a.b_cond("hs", f"{lm_nb}_nx")
     a.add_reg(9, 6, 4, lsl=3); a.ldp_q(1, 2, 9, 0)
     a.add_reg(10, 7, 4, lsl=3); a.ldp_q(3, 4, 10, 0)
     a.fmls_2d(1, 3, 0); a.fmls_2d(2, 4, 0)
     a.stp_q(1, 2, 9, 0)
-    a.add_imm(4, 4, 4); a.b(lmi_nb)
+    a.add_imm(4, 4, 4); a.cmp_reg(4, 23); a.b_cond("lo", lmi_nb)
     a.label(f"{lm_nb}_nx")
     a.add_imm(5, 5, 1); a.b(lm_nb)
     a.label(f"{lm_nb}_end")
     # Compute mu0 = exp(clamp(enb0)) -> WS_P_TMP_M0
     a.movz(24, 0)
     lm0 = a.uid("nba_m0")
+    a.cbz(23, f"{lk}_has0")
     a.label(lm0)
-    a.cmp_reg(24, 23); a.b_cond("hs", f"{lk}_has0")
     a.ldr_x(2, 19, WS_P_TMP_EG0); a.add_reg(2, 2, 24, lsl=3); a.ldp_q(0, 1, 2, 0)
-    a.adr(15, "CONST_BASE"); load_c(a, 16, "c_30"); load_c(a, 17, "c_neg30")
+    a.adr(15, "CONST_BASE"); load_c_pair(a, 16, 17, "c_30", "c_neg30")
     a.fmax_2d(0, 0, 17); a.fmin_2d(0, 0, 16)
     a.fmax_2d(1, 1, 17); a.fmin_2d(1, 1, 16)
     a.bl("exp_4d")
     a.ldr_x(2, 19, WS_P_TMP_M0); a.add_reg(2, 2, 24, lsl=3); a.stp_q(0, 1, 2, 0)
-    a.add_imm(24, 24, 4); a.b(lm0)
+    a.add_imm(24, 24, 4); a.cmp_reg(24, 23); a.b_cond("lo", lm0)
 
     a.label(f"{lk}_has0")
     a.ldr_d_reg(11, 21, 26, shift3=True); a.dup_2d_elem(11, 11, 0)
-    a.eor_16b(12, 12, 12)
+    a.movi_2d_zero(12)
     a.movz(24, 0)
     lm1 = a.uid("nba_m1")
+    a.cbz(23, f"{lm1}_end")
     a.label(lm1)
-    a.cmp_reg(24, 23); a.b_cond("hs", f"{lm1}_end")
     a.ldr_x(2, 19, WS_P_TMP_EG0); a.add_reg(2, 2, 24, lsl=3); a.ldp_q(0, 1, 2, 0)
     a.fadd_2d(0, 0, 11); a.fadd_2d(1, 1, 11)
-    a.adr(15, "CONST_BASE"); load_c(a, 16, "c_30"); load_c(a, 17, "c_neg30")
+    a.adr(15, "CONST_BASE"); load_c_pair(a, 16, 17, "c_30", "c_neg30")
     a.fmax_2d(0, 0, 17); a.fmin_2d(0, 0, 16)
     a.fmax_2d(1, 1, 17); a.fmin_2d(1, 1, 16)
     a.bl("exp_4d")
@@ -2794,7 +2981,7 @@ def emit_compute_nb2_ames(a: Asm) -> None:
     a.add_reg(4, 20, 24, lsl=3); a.ldp_q(4, 5, 4, 0)
     a.fsub_2d(0, 0, 2); a.fsub_2d(1, 1, 3)
     a.fmla_2d(12, 4, 0); a.fmla_2d(12, 5, 1)
-    a.add_imm(24, 24, 4); a.b(lm1)
+    a.add_imm(24, 24, 4); a.cmp_reg(24, 23); a.b_cond("lo", lm1)
     a.label(f"{lm1}_end")
     a.faddp_d(12, 12); a.fdiv_d(12, 12, 8)
     a.str_d_reg(12, 22, 26, shift3=True)
@@ -2836,16 +3023,16 @@ def emit_compute_hurdle_ames(a: Asm) -> None:
     a.fdiv_2d(14, 15, 13)
 
     for vr in range(8, 13):
-        a.eor_16b(vr, vr, vr)
+        a.movi_2d_zero(vr)
 
     a.ldr_x(26, 19, WS_N_PAD); a.movz(27, 0)
     lp = a.uid("cha_i")
+    a.cbz(26, f"{lp}_done")
     a.label(lp)
-    a.cmp_reg(27, 26); a.b_cond("hs", f"{lp}_done")
 
     # 4-wide p = 1 / (1 + exp(-eg))
     a.ldr_x(2, 19, WS_P_ETA); a.add_reg(2, 2, 27, lsl=3); a.ldp_q(0, 1, 2, 0)
-    a.adr(15, "CONST_BASE"); load_c(a, 16, "c_35"); load_c(a, 17, "c_neg35")
+    a.adr(15, "CONST_BASE"); load_c_pair(a, 16, 17, "c_35", "c_neg35")
     a.fmax_2d(0, 0, 17); a.fmin_2d(0, 0, 16); a.fneg_2d(0, 0)
     a.fmax_2d(1, 1, 17); a.fmin_2d(1, 1, 16); a.fneg_2d(1, 1)
     a.bl("exp_4d")
@@ -2855,7 +3042,7 @@ def emit_compute_hurdle_ames(a: Asm) -> None:
 
     # 4-wide mu = exp(ez), u = inv_a * log1p(alpha * mu), p0 = exp(-u)
     a.ldr_x(2, 19, WS_P_D_ETA); a.add_reg(2, 2, 27, lsl=3); a.ldp_q(0, 1, 2, 0)
-    a.adr(15, "CONST_BASE"); load_c(a, 16, "c_30"); load_c(a, 17, "c_neg30")
+    a.adr(15, "CONST_BASE"); load_c_pair(a, 16, 17, "c_30", "c_neg30")
     a.fmax_2d(0, 0, 17); a.fmin_2d(0, 0, 16)
     a.fmax_2d(1, 1, 17); a.fmin_2d(1, 1, 16)
     a.bl("exp_4d")
@@ -2883,7 +3070,7 @@ def emit_compute_hurdle_ames(a: Asm) -> None:
         a.fsub_2d(20, 15, p0_reg); a.bit_16b(20, 15, 19)
         a.fdiv_2d(21, p0_reg, 20); a.fdiv_2d(22, 2, 20)
 
-        load_c(a, 23, "e_c3"); load_c(a, 24, "half")
+        load_c_pair(a, 24, 23, "half", "e_c3")
         a.fmla_2d(24, 7, 23); a.mov_16b(25, 15); a.fmla_2d(25, 7, 24); a.fmul_2d(25, 7, 25)
         a.mov_16b(26, 15); a.bit_16b(26, 25, 6)
         a.fdiv_2d(27, 15, 26)
@@ -2905,7 +3092,7 @@ def emit_compute_hurdle_ames(a: Asm) -> None:
         a.fadd_2d(12, 12, 23)
         a.ldr_x(5, 19, WS_P_D2_ED); a.add_reg(5, 5, 27, lsl=3); a.str_q(23, 5, half_idx * 8)
 
-    a.add_imm(27, 27, 4); a.b(lp)
+    a.add_imm(27, 27, 4); a.cmp_reg(27, 26); a.b_cond("lo", lp)
 
     a.label(f"{lp}_done")
     # d8=sw, d9=mean_p, d10=mean_ey, d11=ef, d12=inf, d13=alpha
@@ -2979,14 +3166,14 @@ def emit_compute_hurdle_ames(a: Asm) -> None:
     a.ldr_x(7, 19, WS_P_TMP_EZ0)
     a.ldr_x(8, 19, WS_P_X_COL); a.mul(9, 5, 26); a.add_reg(8, 8, 9, lsl=3)
     a.movz(9, 0)
+    a.cbz(26, f"{lm_h}_nx")
     a.label(lmi_h)
-    a.cmp_reg(9, 26); a.b_cond("hs", f"{lm_h}_nx")
     a.add_reg(10, 8, 9, lsl=3); a.ldp_q(2, 3, 10, 0)
     a.add_reg(12, 6, 9, lsl=3); a.ldp_q(4, 5, 12, 0)
     a.fmls_2d(4, 2, 0); a.fmls_2d(5, 3, 0); a.stp_q(4, 5, 12, 0)
     a.add_reg(13, 7, 9, lsl=3); a.ldp_q(6, 7, 13, 0)
     a.fmls_2d(6, 2, 1); a.fmls_2d(7, 3, 1); a.stp_q(6, 7, 13, 0)
-    a.add_imm(9, 9, 4); a.b(lmi_h)
+    a.add_imm(9, 9, 4); a.cmp_reg(9, 26); a.b_cond("lo", lmi_h)
     a.label(f"{lm_h}_nx")
     a.add_imm(5, 5, 1); a.b(lm_h)
     a.label(f"{lm_h}_end")

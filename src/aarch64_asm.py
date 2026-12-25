@@ -530,6 +530,10 @@ class Asm:
     def eor_16b(self, vd: int, vn: int, vm: int) -> None:
         self.emit(0x6E201C00 | (_v(vm) << 16) | (_v(vn) << 5) | _v(vd))
 
+    def movi_2d_zero(self, vd: int) -> None:
+        """Zero-cycle vector zeroing idiom on Apple Silicon: MOVI Vd.2D, #0."""
+        self.emit(0x6F00E400 | _v(vd))
+
     def and_16b(self, vd: int, vn: int, vm: int) -> None:
         self.emit(0x4E201C00 | (_v(vm) << 16) | (_v(vn) << 5) | _v(vd))
 

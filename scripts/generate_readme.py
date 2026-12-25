@@ -267,15 +267,30 @@ python3 scripts/generate_readme.py
 
 ## Pure ARM64+NEON vs. Rust / C (LLVM): Does It Make Sense Here?
 
-> **Empirical Verdict (nbhurdle-silicon):** **No for general production (`0.99×`, statistical tie vs matched NEON-C / LLVM) — Rust / C with explicit NEON intrinsics is the pragmatic choice.** Textbook case study: before matching C, ARM64 looked 2.46× faster; once 4×4 Gram + 4-wide exp/log1p were ported 1:1 to NEON-C, they tied at 0.99× (2,083 vs 2,055 ms) while both beat Auto-Vec C 3.3×! Virtually all of the speedup over scalar C (`4.70×`) and high-level runtimes comes from algorithmic design and 128-bit NEON vectorization — both equally achievable in Rust (`std::arch::aarch64`) or C (`<arm_neon.h>`) with cross-platform portability and compile-time safety. Raw ARM64+NEON's distinct value here is the `33,168 B` zero-libc Mach-O footprint and direct instruction-level auditability.
+> **Empirical Verdict (nbhurdle-silicon):** **No for general production (`{ob_sp['vs_neon_c']:.2f}×`, statistical tie vs matched NEON-C / LLVM) — Rust / C with explicit NEON intrinsics is the pragmatic choice.** Textbook case study: before matching C, ARM64 looked 2.46× faster; once 4×4 Gram + 4-wide exp/log1p were ported 1:1 to NEON-C, they tied at `{ob_sp['vs_neon_c']:.2f}×` ({ob_t['arm64_neon']['kernel']['median_ms']:,.1f} vs {ob_t['neon_c']['kernel']['median_ms']:,.1f} ms) while both beat Auto-Vec C {ob_sp['vs_autovec_c']:.2f}×! Virtually all of the speedup over scalar C (`{ob_sp['vs_scalar_c']:.2f}×`) and high-level runtimes comes from algorithmic design and 128-bit NEON vectorization — both equally achievable in Rust (`std::arch::aarch64`) or C (`<arm_neon.h>`) with cross-platform portability and compile-time safety. Raw ARM64+NEON's distinct value here is the `{ba['binary_bytes']:,} B` zero-libc Mach-O footprint and direct instruction-level auditability.
 
 | Comparison Dimension | Raw ARM64+NEON (this binary) | Matched NEON-C / LLVM (`-O3 -mcpu=native`) | Scalar-C (`-O3` no-vec) | High-Level Baseline |
 | :--- | :--- | :--- | :--- | :--- |
-| **Primary Workload** (`AHRQ MEPS 2024 NB2 + Hurdle-NB2 + B=500 Rao-Wu (1,504 MLEs)`) | **`2,082.9 ms`** (`1.00×`) | `2,055.4 ms` (**`0.99×`**) | `9,793.1 ms` (`4.70×`) | 13,933.2 ms (`6.7×` vs Python/SciPy (3.33× Auto-Vec C)) |
-| **Binary Footprint & Imports** | **`33,168 B`**, `1,524` NEON/Q ops, **`0` libc/libm imports** | `84,384 B` (`clang`/LLVM; same backend as `rustc`) | ~`34–51 KiB` (`libm`) | Runtime + packages (`100+ MiB`) |
+| **Primary Workload** (`AHRQ MEPS 2024 NB2 + Hurdle-NB2 + B=500 Rao-Wu (1,504 MLEs)`) | **`{ob_t['arm64_neon']['kernel']['median_ms']:,.1f} ms`** (`1.00×`) | `{ob_t['neon_c']['kernel']['median_ms']:,.1f} ms` (**`{ob_sp['vs_neon_c']:.2f}×`**) | `{ob_t['scalar_c']['kernel']['median_ms']:,.1f} ms` (`{ob_sp['vs_scalar_c']:.2f}×`) | {ob_t['python_scipy']['elapsed_ms']:,.1f} ms (`{ob_sp['vs_python_scipy']:.1f}×` vs Python/SciPy ({ob_sp['vs_autovec_c']:.2f}× Auto-Vec C)) |
+| **Binary Footprint & Imports** | **`{ba['binary_bytes']:,} B`**, `{ba['total_neon_2d_ops']}` NEON `.2d` + `{ba['ldp_stp_q_ops']}` Q-pair ops, **`0` libc/libm imports** | `{bins['neon_c']['size_bytes']:,} B` (`clang`/LLVM; same backend as `rustc`) | ~`68 KiB` (`libm`) | Runtime + packages (`100+ MiB`) |
 | **Portability, Safety & Multi-Core** | macOS Apple Silicon only; manual ABI/register/bounds audit; single-core | Cross-platform (`arm64`/`x86_64`), memory-safe in Rust, trivial `rayon`/`pthread` | Cross-platform; compiler-checked | Cross-platform; rapid prototyping |
 
 *Cross-suite context (66 dual-audited Apple Silicon repos, `n = 62` algorithm-matched NEON-C baselines):* median raw ARM64+NEON vs. matched LLVM NEON-C is **`1.005×`** (IQR `[0.925×, 1.113×]`, geomean `1.025×`; `9` clear wins `>= 1.20×`, `10` modest wins `1.10×–1.19×`, `23` ties `0.95×–1.09×`, `20` LLVM wins `< 0.95×`). Across the program, **85%–95% of the speedup over Python/Stata/SciPy comes from leaving interpreted runtimes, redesigning algorithms, and writing explicit 128-bit NEON vectorization** — all of which Rust or C captures with full portability; pure raw ARM64 machine code pays off selectively in tight register-pressure, bitmask, or branchless sequential microkernels.
+
+---
+
+## Complete 66/66 Apple M5 Max Census Receipt (Dec 25, 2026)
+
+| Field | Value |
+| :--- | :--- |
+| **Host / Compiler** | `{env['cpu']}` (`{env['ncpu']}` cores, macOS `{env['macos_version']}`), `{env['clang_version']}`, `CNTVCT_EL0` (`{ob['cntfrq_hz']['arm64_neon']:,} Hz`) |
+| **`arm64_ms`** | **`{ob_t['arm64_neon']['kernel']['median_ms']:.3f} ms`** (`OBTOTV24` primary; `ERTOT24`: `{er_t['arm64_neon']['kernel']['median_ms']:.3f} ms`, median of {n_reps} balanced Latin-square reps) |
+| **`fair_c_ms`** | **`{ob_t['neon_c']['kernel']['median_ms']:.3f} ms`** (`OBTOTV24` primary; `ERTOT24`: `{er_t['neon_c']['kernel']['median_ms']:.3f} ms`, matched NEON-C `-O3 -mcpu=native` + `restrict`) |
+| **`live_ratio`** | **`{ob_sp['vs_neon_c']:.4f}×`** (`OBTOTV24`: `{ob_sp['vs_neon_c']:.2f}×`; `ERTOT24`: `{er_sp['vs_neon_c']:.4f}×` / `{er_sp['vs_neon_c']:.2f}×`) |
+| **`prior_ratio`** | `0.9868×` (`OBTOTV24`: `2,055.4 / 2,082.9 ms` = `0.99×`; `ERTOT24`: `1,844.8 / 1,872.1 ms` = `0.99×`) |
+| **`handicap_fixed`** | **Symmetric fixes on both engines:** ARM64 replaced 60 `eor.16b` clears with `movi.2d #0`, converted 13 hot 2-branch loops to 1-branch bottom-tested loops, upgraded off-diagonal `gram_4x4_neon` to 9 `ldp_q_post` (0 spills), made `heapsort_f64` child selection branchless (`csel`/`fcsel`), paired `ldp_q` constant loads in `exp_4d`/`log1p_4d`, and hoisted workspace array pointers in `eval_nb2`/`eval_ztnb2`/`eval_logit`/`eval_hurdle_*`; NEON-C added `restrict` qualifiers to all 12 hot kernels and cached `Workspace` pointers |
+| **`c_ffast_math_check`** | **PASS** — zero `-ffast-math` / `-Ofast`; strict IEEE-754 FP64 (`clang -O3 -mcpu=native -Wall -Wextra -lm`), max diff vs matched NEON-C `{cb['OBTOTV24']['max_diff_boot_se_vs_neon_c']:.2e}` (`OBTOTV24`) / `{cb['ERTOT24']['max_diff_boot_se_vs_neon_c']:.2e}` (`ERTOT24`) |
+| **`verdict`** | **TIE (`{ob_sp['vs_neon_c']:.2f}×` office / `{er_sp['vs_neon_c']:.2f}×` ER vs matched strict-IEEE-754 NEON-C; `{ob_sp['vs_autovec_c']:.2f}×` / `{er_sp['vs_autovec_c']:.2f}×` vs Auto-Vec C; `{ob_sp['vs_scalar_c']:.2f}×` / `{er_sp['vs_scalar_c']:.2f}×` vs Scalar-C; `{ob_sp['vs_python_scipy']:.1f}×` / `{er_sp['vs_python_scipy']:.1f}×` vs Python/SciPy)** |
 
 ---
 

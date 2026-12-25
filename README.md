@@ -22,11 +22,11 @@ Every native engine runs the **exact same algorithm, input binary (`NBH1`), pre-
 
 | Outcome (`MEPS 2024 HC-256`) | ARM64+NEON (`32.4 KiB`, 0 imports) | Matched NEON-C (`-O3 -mcpu=native`) | Auto-Vec C (`-O3 -mcpu=native`) | Scalar-C (`-O3 -fno-vec`) | Python / SciPy (`n=1` warmed) | ARM64 vs Matched NEON-C | ARM64 vs Auto-Vec C | ARM64 vs Scalar-C | ARM64 vs Python |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **Office Visits (`OBTOTV24`)** | **2,082.9 ms** *(wall 2,088.5 ms)* | 2,055.4 ms | 6,945.0 ms | 9,793.1 ms | 13,933.2 ms *(500/500 ok, 0 capped)* | **0.99×** | **3.33×** | **4.70×** | **6.7×** |
-| **ER Visits (`ERTOT24`)** | **1,872.1 ms** *(wall 1,877.8 ms)* | 1,844.8 ms | 5,981.3 ms | 8,332.3 ms | 10,910.8 ms *(500/500 ok, 69 capped)* | **0.99×** | **3.20×** | **4.45×** | **5.8×** |
+| **Office Visits (`OBTOTV24`)** | **2,066.6 ms** *(wall 2,071.9 ms)* | 2,045.1 ms | 7,068.1 ms | 9,811.7 ms | 14,365.0 ms *(500/500 ok, 0 capped)* | **0.99×** | **3.42×** | **4.75×** | **7.0×** |
+| **ER Visits (`ERTOT24`)** | **1,862.2 ms** *(wall 1,868.9 ms)* | 1,833.3 ms | 5,993.1 ms | 8,355.4 ms | 10,898.7 ms *(500/500 ok, 69 capped)* | **0.98×** | **3.22×** | **4.49×** | **5.9×** |
 
 ### Shared High-Throughput Architecture (1:1 Parity Between Raw ARM64 and Matched NEON-C)
-When `baselines/c/nbhurdle_c_simd.c` implements the **exact same** optimizations as `dist/nbhurdle_arm64` (zero artificial handicap), the hand-emitted `32.4 KiB` zero-import Mach-O executable and `-O3 -mcpu=native` Clang NEON-C achieve virtual **1:1 throughput parity (`0.99×` office, `0.99×` ER)** while outrunning Clang auto-vectorized scalar C by **3.33× / 3.20×** and unvectorized Scalar-C by **4.70× / 4.45×**:
+When `baselines/c/nbhurdle_c_simd.c` implements the **exact same** optimizations as `dist/nbhurdle_arm64` (zero artificial handicap), the hand-emitted `32.4 KiB` zero-import Mach-O executable and `-O3 -mcpu=native` Clang NEON-C achieve virtual **1:1 throughput parity (`0.99×` office, `0.98×` ER)** while outrunning Clang auto-vectorized scalar C by **3.42× / 3.22×** and unvectorized Scalar-C by **4.75× / 4.49×**:
 1. **Zero-Gamma Integer-Count Prefix Tables (`A0 - lfact`, `A1`, `A2`) + O(1) Stirling Fallback:** For integer counts $y_i \le 4096$, NB2 gamma ratios collapse to finite L1-resident sums $\sum_{j=0}^{y_i-1} \ln(1+\alpha j) - \ln(y_i!)$; for $y_i > 4096$ (up to $10^7$), Poisson uses an exact $O(1)$ Stirling series (0 ULP vs `scipy.special.gammaln`) and NB2/ZTNB2 use cancellation-free $\sum \ln((1+\alpha j)/(j+1))$.
 2. **16-Accumulator `4×4` Register-Blocked Symmetric Gram Kernel (`gram_4x4_neon`):** Computes $X^T \operatorname{diag}(h) X$ in `4×4` tiles (`2×`-unrolled streaming), reducing Hessian passes from $K(K+1)/2 = 78$ to **6 tile passes**.
 3. **4-Wide Interleaved `exp_4d` & `log1p_4d`:** Processes 4 FP64 lanes in lockstep through degree-13 (`exp`) and odd-power $z^{19}$ ($z=(m-1)/(m+1)$ with 9 correction terms for `ln`) Estrin trees, plus single-pass 8-double `compute_eta` and fused 4-column `dot4_cols`.
@@ -103,8 +103,8 @@ All checks are run read-only (zero mutation of tracked files) by `bash scripts/v
 
 | Gate | Requirement | Verified Measurement |
 |---|---|---|
-| **Binary Footprint & Purity** | `<= 65,536 B`, 0 imported symbols (`nm -u` empty), valid `codesign -vvv`, aligned `__const` | **`33,168 B`** (`6,126` insns), `nm -u` empty, valid ad hoc signature, `__const` aligned `2^4` |
-| **Full `otool -tvj` Disassembly Audit** | Contiguous decode, 0 `x18`/`w18`, 0 SP/XZR misuse, genuine NEON `.2d` | **`858` NEON `.2d` mnemonics** (`202` `fmla.2d`, `186` `LDP`/`STP Q`), 0 defects |
+| **Binary Footprint & Purity** | `<= 65,536 B`, 0 imported symbols (`nm -u` empty), valid `codesign -vvv`, aligned `__const` | **`33,168 B`** (`6,387` insns), `nm -u` empty, valid ad hoc signature, `__const` aligned `2^4` |
+| **Full `otool -tvj` Disassembly Audit** | Contiguous decode, 0 `x18`/`w18`, 0 SP/XZR misuse, genuine NEON `.2d` | **`1124` NEON `.2d` mnemonics** (`230` `fmla.2d`, `245` `LDP`/`STP Q`), 0 defects |
 | **Transcendental ULP (Shipped Binary)** | Direct `mode=2` probe on `6,536` pts incl. subnormals & `709.782712893384` | **`exp_2d`: max `2` ULP** (subnormal `1`, finite at `709.782712893384`); **`ln_2d`: max `2` ULP** (subnormal `0`) |
 | **Class A Exactness (Fixed $\beta, \alpha$)** | `< 1e-12` relative diff vs SciPy `gammaln`/`digamma` (all 3 native engines) | `OBTOTV24`: **`1.27e-15`** · `ERTOT24`: **`8.59e-16`** |
 | **Class B Exactness (Converged MLE/SE/AME/Boot)** | **`< 1e-9`** vs Python/SciPy oracle, Matched NEON-C & `statsmodels` (both outcomes) | `OBTOTV24`: MLE/SE/AME **`2.11e-13`**, boot SE vs NEON-C **`9.77e-15`**, vs Oracle **`1.07e-14`** · `ERTOT24`: MLE/SE/AME **`1.32e-12`**, boot SE vs NEON-C **`9.46e-10`**, vs Oracle **`9.80e-10`** |
@@ -112,7 +112,7 @@ All checks are run read-only (zero mutation of tracked files) by `bash scripts/v
 | **Degenerate Designs, Alignment & Hardened I/O** | `NaN` on `G<2`/singletons/`B<2`, `-fsanitize=alignment` on odd `N+G`, atomic output, exit codes `2..7` | All degenerate `NaN`, alignment sanitizer, reserved-flag, and aliasing checks PASSED on all 3 native engines |
 
 **Binary & Data SHA-256 Receipts (`data/benchmark_results.json` & `data/manifest.json`):**
-- `dist/nbhurdle_arm64`: `f57b650dc35cdd354d1511ec8d52a4b99a8796a6063253e2466dfe6d87a606ba`
+- `dist/nbhurdle_arm64`: `b6ec85a6ede7e9856075b84d0bbeb0164356b2d9c15c37770916e08d3f12506e`
 - `data/raw/h256dta.zip`: `81a14caebc57fe3eb71b0e47bea7c113091d756e09c4c1b95c74e309da78aca5`
 - `data/processed/meps24_obtotv.bin`: `ec4ae756cf2c23134ba72f33f18bb50d0b038676e12dc769d2b432d222accae7`
 - `data/processed/meps24_ertot.bin`: `f8f48b5fcd8ece565387b7c40607883f57550f46ac366290fb428f8159f73954`
@@ -128,7 +128,7 @@ All checks are run read-only (zero mutation of tracked files) by `bash scripts/v
 3. **Dispersion Boundaries ($\alpha \to 0^+$ and $\alpha_+ \to \infty$):** On underdispersed counts, $\ln \alpha$ freezes at $\le -16$ with non-positive score (Poisson limit). On sparse positive tails such as `ERTOT24`, $\ln \alpha_+$ is weakly identified upward (profile LR `= 0.81`, `69/500` bootstrap draws hitting the `8.0` cap); SEs for ER $\ln \alpha_+$ and `intercept_+` are withheld rather than reporting cap-induced intervals.
 4. **Where We Lose:**
    - **Single-core vs. multi-core bootstrap:** `dist/nbhurdle_arm64` runs single-threaded; distributing the 500 independent bootstrap draws across multiple performance cores in C (`pthread`/GCD) would outrun any single-core engine proportionally to core count.
-   - **Portability & maintenance:** `dist/nbhurdle_arm64` targets Apple Silicon macOS (Darwin ARM64 syscalls) exclusively; `baselines/c/nbhurdle_c_simd.c` matches its speed within `1.3%` while remaining portable C with `#if defined(__aarch64__)` guards.
+   - **Portability & maintenance:** `dist/nbhurdle_arm64` targets Apple Silicon macOS (Darwin ARM64 syscalls) exclusively; `baselines/c/nbhurdle_c_simd.c` matches its speed within `1.0%` while remaining portable C with `#if defined(__aarch64__)` guards.
 
 ---
 
@@ -155,15 +155,30 @@ python3 scripts/generate_readme.py
 
 ## Pure ARM64+NEON vs. Rust / C (LLVM): Does It Make Sense Here?
 
-> **Empirical Verdict (nbhurdle-silicon):** **No for general production (`0.99×`, statistical tie vs matched NEON-C / LLVM) — Rust / C with explicit NEON intrinsics is the pragmatic choice.** Textbook case study: before matching C, ARM64 looked 2.46× faster; once 4×4 Gram + 4-wide exp/log1p were ported 1:1 to NEON-C, they tied at 0.99× (2,083 vs 2,055 ms) while both beat Auto-Vec C 3.3×! Virtually all of the speedup over scalar C (`4.70×`) and high-level runtimes comes from algorithmic design and 128-bit NEON vectorization — both equally achievable in Rust (`std::arch::aarch64`) or C (`<arm_neon.h>`) with cross-platform portability and compile-time safety. Raw ARM64+NEON's distinct value here is the `33,168 B` zero-libc Mach-O footprint and direct instruction-level auditability.
+> **Empirical Verdict (nbhurdle-silicon):** **No for general production (`0.99×`, statistical tie vs matched NEON-C / LLVM) — Rust / C with explicit NEON intrinsics is the pragmatic choice.** Textbook case study: before matching C, ARM64 looked 2.46× faster; once 4×4 Gram + 4-wide exp/log1p were ported 1:1 to NEON-C, they tied at `0.99×` (2,066.6 vs 2,045.1 ms) while both beat Auto-Vec C 3.42×! Virtually all of the speedup over scalar C (`4.75×`) and high-level runtimes comes from algorithmic design and 128-bit NEON vectorization — both equally achievable in Rust (`std::arch::aarch64`) or C (`<arm_neon.h>`) with cross-platform portability and compile-time safety. Raw ARM64+NEON's distinct value here is the `33,168 B` zero-libc Mach-O footprint and direct instruction-level auditability.
 
 | Comparison Dimension | Raw ARM64+NEON (this binary) | Matched NEON-C / LLVM (`-O3 -mcpu=native`) | Scalar-C (`-O3` no-vec) | High-Level Baseline |
 | :--- | :--- | :--- | :--- | :--- |
-| **Primary Workload** (`AHRQ MEPS 2024 NB2 + Hurdle-NB2 + B=500 Rao-Wu (1,504 MLEs)`) | **`2,082.9 ms`** (`1.00×`) | `2,055.4 ms` (**`0.99×`**) | `9,793.1 ms` (`4.70×`) | 13,933.2 ms (`6.7×` vs Python/SciPy (3.33× Auto-Vec C)) |
-| **Binary Footprint & Imports** | **`33,168 B`**, `1,524` NEON/Q ops, **`0` libc/libm imports** | `84,384 B` (`clang`/LLVM; same backend as `rustc`) | ~`34–51 KiB` (`libm`) | Runtime + packages (`100+ MiB`) |
+| **Primary Workload** (`AHRQ MEPS 2024 NB2 + Hurdle-NB2 + B=500 Rao-Wu (1,504 MLEs)`) | **`2,066.6 ms`** (`1.00×`) | `2,045.1 ms` (**`0.99×`**) | `9,811.7 ms` (`4.75×`) | 14,365.0 ms (`7.0×` vs Python/SciPy (3.42× Auto-Vec C)) |
+| **Binary Footprint & Imports** | **`33,168 B`**, `1124` NEON `.2d` + `245` Q-pair ops, **`0` libc/libm imports** | `84,832 B` (`clang`/LLVM; same backend as `rustc`) | ~`68 KiB` (`libm`) | Runtime + packages (`100+ MiB`) |
 | **Portability, Safety & Multi-Core** | macOS Apple Silicon only; manual ABI/register/bounds audit; single-core | Cross-platform (`arm64`/`x86_64`), memory-safe in Rust, trivial `rayon`/`pthread` | Cross-platform; compiler-checked | Cross-platform; rapid prototyping |
 
 *Cross-suite context (66 dual-audited Apple Silicon repos, `n = 62` algorithm-matched NEON-C baselines):* median raw ARM64+NEON vs. matched LLVM NEON-C is **`1.005×`** (IQR `[0.925×, 1.113×]`, geomean `1.025×`; `9` clear wins `>= 1.20×`, `10` modest wins `1.10×–1.19×`, `23` ties `0.95×–1.09×`, `20` LLVM wins `< 0.95×`). Across the program, **85%–95% of the speedup over Python/Stata/SciPy comes from leaving interpreted runtimes, redesigning algorithms, and writing explicit 128-bit NEON vectorization** — all of which Rust or C captures with full portability; pure raw ARM64 machine code pays off selectively in tight register-pressure, bitmask, or branchless sequential microkernels.
+
+---
+
+## Complete 66/66 Apple M5 Max Census Receipt (Dec 25, 2026)
+
+| Field | Value |
+| :--- | :--- |
+| **Host / Compiler** | `Apple M5 Max` (`18` cores, macOS `27.3.1`), `Apple clang version 21.0.0 (clang-2100.3.34.2)`, `CNTVCT_EL0` (`1,000,000,000 Hz`) |
+| **`arm64_ms`** | **`2066.630 ms`** (`OBTOTV24` primary; `ERTOT24`: `1862.206 ms`, median of 4 balanced Latin-square reps) |
+| **`fair_c_ms`** | **`2045.076 ms`** (`OBTOTV24` primary; `ERTOT24`: `1833.311 ms`, matched NEON-C `-O3 -mcpu=native` + `restrict`) |
+| **`live_ratio`** | **`0.9896×`** (`OBTOTV24`: `0.99×`; `ERTOT24`: `0.9845×` / `0.98×`) |
+| **`prior_ratio`** | `0.9868×` (`OBTOTV24`: `2,055.4 / 2,082.9 ms` = `0.99×`; `ERTOT24`: `1,844.8 / 1,872.1 ms` = `0.99×`) |
+| **`handicap_fixed`** | **Symmetric fixes on both engines:** ARM64 replaced 60 `eor.16b` clears with `movi.2d #0`, converted 13 hot 2-branch loops to 1-branch bottom-tested loops, upgraded off-diagonal `gram_4x4_neon` to 9 `ldp_q_post` (0 spills), made `heapsort_f64` child selection branchless (`csel`/`fcsel`), paired `ldp_q` constant loads in `exp_4d`/`log1p_4d`, and hoisted workspace array pointers in `eval_nb2`/`eval_ztnb2`/`eval_logit`/`eval_hurdle_*`; NEON-C added `restrict` qualifiers to all 12 hot kernels and cached `Workspace` pointers |
+| **`c_ffast_math_check`** | **PASS** — zero `-ffast-math` / `-Ofast`; strict IEEE-754 FP64 (`clang -O3 -mcpu=native -Wall -Wextra -lm`), max diff vs matched NEON-C `9.77e-15` (`OBTOTV24`) / `9.46e-10` (`ERTOT24`) |
+| **`verdict`** | **TIE (`0.99×` office / `0.98×` ER vs matched strict-IEEE-754 NEON-C; `3.42×` / `3.22×` vs Auto-Vec C; `4.75×` / `4.49×` vs Scalar-C; `7.0×` / `5.9×` vs Python/SciPy)** |
 
 ---
 

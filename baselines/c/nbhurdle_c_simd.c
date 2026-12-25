@@ -498,7 +498,8 @@ static void detect_feature_schema(Workspace *ws) {
 }
 
 /* Single-pass 8-double compute_eta_simd (matches ARM64 compute_eta_neon!) */
-static void compute_eta_simd(size_t Np, size_t K, const double *X_col, const double *beta, double *eta) {
+static void compute_eta_simd(size_t Np, size_t K, const double *restrict X_col,
+                             const double *restrict beta, double *restrict eta) {
 #if defined(__aarch64__)
     for (size_t i = 0; i < Np; i += 8) {
         float64x2_t b0 = vdupq_n_f64(beta[0]);
@@ -529,7 +530,7 @@ static void compute_eta_simd(size_t Np, size_t K, const double *X_col, const dou
 #endif
 }
 
-static double dot_simd(size_t Np, const double *a, const double *b) {
+static double dot_simd(size_t Np, const double *restrict a, const double *restrict b) {
 #if defined(__aarch64__)
     float64x2_t s0 = vdupq_n_f64(0.0), s1 = vdupq_n_f64(0.0);
     float64x2_t s2 = vdupq_n_f64(0.0), s3 = vdupq_n_f64(0.0);
@@ -548,7 +549,8 @@ static double dot_simd(size_t Np, const double *a, const double *b) {
 }
 
 /* Fused 4-column dot product (matches ARM64 dot4_cols_neon!) */
-static void dot4_cols_simd(size_t Np, size_t K, const double *X_col, const double *vec, double *out) {
+static void dot4_cols_simd(size_t Np, size_t K, const double *restrict X_col,
+                           const double *restrict vec, double *restrict out) {
 #if defined(__aarch64__)
     size_t k = 0;
     for (; k + 4 <= K; k += 4) {
@@ -580,8 +582,8 @@ static void dot4_cols_simd(size_t Np, size_t K, const double *X_col, const doubl
 }
 
 /* 4x4 register-blocked symmetric Gram matrix (matches ARM64 gram_4x4_neon!) */
-static void weighted_gram_simd(size_t Np, size_t K, size_t P, const double *X_col,
-                               const double *w_h, double *negH) {
+static void weighted_gram_simd(size_t Np, size_t K, size_t P, const double *restrict X_col,
+                               const double *restrict w_h, double *restrict negH) {
 #if defined(__aarch64__)
     size_t K4 = K & ~(size_t)3;
     for (size_t a = 0; a < K4; a += 4) {
@@ -703,8 +705,8 @@ static void weighted_gram_simd(size_t Np, size_t K, size_t P, const double *X_co
 #endif
 }
 
-static void eval_poisson(Workspace *ws, const double *beta, const double *w,
-                         int need_hess, double *ll_out, double *grad, double *negH) {
+static void eval_poisson(Workspace *restrict ws, const double *restrict beta, const double *restrict w,
+                         int need_hess, double *restrict ll_out, double *restrict grad, double *restrict negH) {
     size_t Np = ws->N_pad, K = ws->K;
     compute_eta_simd(Np, K, ws->X_col, beta, ws->eta);
     double ll = 0.0;
@@ -712,28 +714,34 @@ static void eval_poisson(Workspace *ws, const double *beta, const double *w,
     float64x2_t ll0 = vdupq_n_f64(0.0), ll1 = vdupq_n_f64(0.0);
     float64x2_t lim_hi = vdupq_n_f64(30.0), lim_lo = vdupq_n_f64(-30.0);
     int fast_tbl = (ws->y_max <= TABLE_CAP);
+    const double *restrict eta_p = ws->eta;
+    const double *restrict y_p = ws->y;
+    const uint32_t *restrict y_int_p = ws->y_int;
+    const double *restrict lfact_p = ws->lfact;
+    double *restrict d_eta_p = ws->d_eta;
+    double *restrict d2_ee_p = ws->d2_ee;
     for (size_t i = 0; i < Np; i += 4) {
-        float64x2_t e0 = vminq_f64(vmaxq_f64(vld1q_f64(ws->eta + i), lim_lo), lim_hi);
-        float64x2_t e1 = vminq_f64(vmaxq_f64(vld1q_f64(ws->eta + i + 2), lim_lo), lim_hi);
+        float64x2_t e0 = vminq_f64(vmaxq_f64(vld1q_f64(eta_p + i), lim_lo), lim_hi);
+        float64x2_t e1 = vminq_f64(vmaxq_f64(vld1q_f64(eta_p + i + 2), lim_lo), lim_hi);
         float64x2_t mu0, mu1;
         neon_exp_4d(e0, e1, &mu0, &mu1);
         float64x2_t w0 = vld1q_f64(w + i), w1 = vld1q_f64(w + i + 2);
-        float64x2_t y0 = vld1q_f64(ws->y + i), y1 = vld1q_f64(ws->y + i + 2);
+        float64x2_t y0 = vld1q_f64(y_p + i), y1 = vld1q_f64(y_p + i + 2);
         float64x2_t lf0, lf1;
         if (fast_tbl) {
-            lf0 = (float64x2_t){ ws->lfact[ws->y_int[i]], ws->lfact[ws->y_int[i + 1]] };
-            lf1 = (float64x2_t){ ws->lfact[ws->y_int[i + 2]], ws->lfact[ws->y_int[i + 3]] };
+            lf0 = (float64x2_t){ lfact_p[y_int_p[i]], lfact_p[y_int_p[i + 1]] };
+            lf1 = (float64x2_t){ lfact_p[y_int_p[i + 2]], lfact_p[y_int_p[i + 3]] };
         } else {
-            lf0 = (float64x2_t){ get_lfact(ws, (int)ws->y_int[i]), get_lfact(ws, (int)ws->y_int[i + 1]) };
-            lf1 = (float64x2_t){ get_lfact(ws, (int)ws->y_int[i + 2]), get_lfact(ws, (int)ws->y_int[i + 3]) };
+            lf0 = (float64x2_t){ get_lfact(ws, (int)y_int_p[i]), get_lfact(ws, (int)y_int_p[i + 1]) };
+            lf1 = (float64x2_t){ get_lfact(ws, (int)y_int_p[i + 2]), get_lfact(ws, (int)y_int_p[i + 3]) };
         }
         ll0 = vfmaq_f64(ll0, w0, vsubq_f64(vsubq_f64(vmulq_f64(y0, e0), mu0), lf0));
         ll1 = vfmaq_f64(ll1, w1, vsubq_f64(vsubq_f64(vmulq_f64(y1, e1), mu1), lf1));
-        vst1q_f64(ws->d_eta + i, vmulq_f64(w0, vsubq_f64(y0, mu0)));
-        vst1q_f64(ws->d_eta + i + 2, vmulq_f64(w1, vsubq_f64(y1, mu1)));
+        vst1q_f64(d_eta_p + i, vmulq_f64(w0, vsubq_f64(y0, mu0)));
+        vst1q_f64(d_eta_p + i + 2, vmulq_f64(w1, vsubq_f64(y1, mu1)));
         if (need_hess) {
-            vst1q_f64(ws->d2_ee + i, vmulq_f64(w0, mu0));
-            vst1q_f64(ws->d2_ee + i + 2, vmulq_f64(w1, mu1));
+            vst1q_f64(d2_ee_p + i, vmulq_f64(w0, mu0));
+            vst1q_f64(d2_ee_p + i + 2, vmulq_f64(w1, mu1));
         }
     }
     ll = vaddvq_f64(vaddq_f64(ll0, ll1));
@@ -754,8 +762,8 @@ static void eval_poisson(Workspace *ws, const double *beta, const double *w,
     if (need_hess) weighted_gram_simd(Np, K, K, ws->X_col, ws->d2_ee, negH);
 }
 
-static void eval_nb2(Workspace *ws, const double *theta, const double *w,
-                     int need_hess, double *ll_out, double *grad, double *negH) {
+static void eval_nb2(Workspace *restrict ws, const double *restrict theta, const double *restrict w,
+                     int need_hess, double *restrict ll_out, double *restrict grad, double *restrict negH) {
     size_t Np = ws->N_pad, K = ws->K, P = K + 1;
     double delta = theta[K];
     double alpha = exact_exp_s(delta);
@@ -769,9 +777,19 @@ static void eval_nb2(Workspace *ws, const double *theta, const double *w,
     float64x2_t va = vdupq_n_f64(alpha), vinva = vdupq_n_f64(inv_a), vone = vdupq_n_f64(1.0);
     float64x2_t lim_hi = vdupq_n_f64(30.0), lim_lo = vdupq_n_f64(-30.0);
     int fast_tbl = (ws->y_max <= TABLE_CAP);
+    const double *restrict eta_p = ws->eta;
+    const double *restrict y_p = ws->y;
+    const uint32_t *restrict y_int_p = ws->y_int;
+    const double *restrict A0_p = ws->A0;
+    const double *restrict A1_p = ws->A1;
+    const double *restrict A2_p = ws->A2;
+    double *restrict d_eta_p = ws->d_eta;
+    double *restrict d_delta_p = ws->d_delta;
+    double *restrict d2_ee_p = ws->d2_ee;
+    double *restrict d2_ed_p = ws->d2_ed;
     for (size_t i = 0; i < Np; i += 4) {
-        float64x2_t e0 = vminq_f64(vmaxq_f64(vld1q_f64(ws->eta + i), lim_lo), lim_hi);
-        float64x2_t e1 = vminq_f64(vmaxq_f64(vld1q_f64(ws->eta + i + 2), lim_lo), lim_hi);
+        float64x2_t e0 = vminq_f64(vmaxq_f64(vld1q_f64(eta_p + i), lim_lo), lim_hi);
+        float64x2_t e1 = vminq_f64(vmaxq_f64(vld1q_f64(eta_p + i + 2), lim_lo), lim_hi);
         float64x2_t mu0, mu1, L0, L1;
         neon_exp_4d(e0, e1, &mu0, &mu1);
         float64x2_t am0 = vmulq_f64(va, mu0), am1 = vmulq_f64(va, mu1);
@@ -781,17 +799,17 @@ static void eval_nb2(Workspace *ws, const double *theta, const double *w,
         for (int h = 0; h < 2; h++) {
             size_t idx = i + (size_t)(h * 2);
             float64x2_t wi = vld1q_f64(w + idx);
-            float64x2_t yi = vld1q_f64(ws->y + idx);
+            float64x2_t yi = vld1q_f64(y_p + idx);
             float64x2_t va0, va1, va2;
             if (fast_tbl) {
-                uint32_t y0 = ws->y_int[idx], y1 = ws->y_int[idx + 1];
-                va0 = (float64x2_t){ ws->A0[y0], ws->A0[y1] };
-                va1 = (float64x2_t){ ws->A1[y0], ws->A1[y1] };
-                va2 = (float64x2_t){ ws->A2[y0], ws->A2[y1] };
+                uint32_t y0 = y_int_p[idx], y1 = y_int_p[idx + 1];
+                va0 = (float64x2_t){ A0_p[y0], A0_p[y1] };
+                va1 = (float64x2_t){ A1_p[y0], A1_p[y1] };
+                va2 = (float64x2_t){ A2_p[y0], A2_p[y1] };
             } else {
                 double a00, a10, a20, a01, a11, a21;
-                get_a_terms(ws, (int)ws->y_int[idx], alpha, &a00, &a10, &a20);
-                get_a_terms(ws, (int)ws->y_int[idx + 1], alpha, &a01, &a11, &a21);
+                get_a_terms(ws, (int)y_int_p[idx], alpha, &a00, &a10, &a20);
+                get_a_terms(ws, (int)y_int_p[idx + 1], alpha, &a01, &a11, &a21);
                 va0 = (float64x2_t){ a00, a01 };
                 va1 = (float64x2_t){ a10, a11 };
                 va2 = (float64x2_t){ a20, a21 };
@@ -806,8 +824,8 @@ static void eval_nb2(Workspace *ws, const double *theta, const double *w,
 
             float64x2_t de = vmulq_f64(q, ymm);
             float64x2_t dd = vfmsq_f64(vaddq_f64(va1, invaL), vmulq_f64(mus[h], opay), q);
-            vst1q_f64(ws->d_eta + idx, vmulq_f64(wi, de));
-            vst1q_f64(ws->d_delta + idx, vmulq_f64(wi, dd));
+            vst1q_f64(d_eta_p + idx, vmulq_f64(wi, de));
+            vst1q_f64(d_delta_p + idx, vmulq_f64(wi, dd));
             v_gd = vfmaq_f64(v_gd, wi, dd);
 
             if (need_hess) {
@@ -815,8 +833,8 @@ static void eval_nb2(Workspace *ws, const double *theta, const double *w,
                 float64x2_t d2ee = vmulq_f64(vmulq_f64(mus[h], opay), q2);
                 float64x2_t d2ed = vmulq_f64(vmulq_f64(ams[h], ymm), q2);
                 float64x2_t d2dd = vsubq_f64(vaddq_f64(invaL, d2ed), vfmaq_f64(va2, mus[h], q));
-                vst1q_f64(ws->d2_ee + idx, vmulq_f64(wi, d2ee));
-                vst1q_f64(ws->d2_ed + idx, vmulq_f64(wi, d2ed));
+                vst1q_f64(d2_ee_p + idx, vmulq_f64(wi, d2ee));
+                vst1q_f64(d2_ed_p + idx, vmulq_f64(wi, d2ed));
                 v_nh = vfmaq_f64(v_nh, wi, d2dd);
             }
         }
@@ -863,8 +881,8 @@ static void eval_nb2(Workspace *ws, const double *theta, const double *w,
     }
 }
 
-static void eval_logit(Workspace *ws, const double *gamma, const double *w,
-                       int need_hess, double *ll_out, double *grad, double *negH) {
+static void eval_logit(Workspace *restrict ws, const double *restrict gamma, const double *restrict w,
+                       int need_hess, double *restrict ll_out, double *restrict grad, double *restrict negH) {
     size_t Np = ws->N_pad, K = ws->K;
     compute_eta_simd(Np, K, ws->X_col, gamma, ws->eta);
     double ll = 0.0;
@@ -872,9 +890,13 @@ static void eval_logit(Workspace *ws, const double *gamma, const double *w,
     float64x2_t ll0 = vdupq_n_f64(0.0), ll1 = vdupq_n_f64(0.0);
     float64x2_t vone = vdupq_n_f64(1.0), vzero = vdupq_n_f64(0.0);
     float64x2_t lim_hi = vdupq_n_f64(35.0), lim_lo = vdupq_n_f64(-35.0);
+    const double *restrict eta_p = ws->eta;
+    const double *restrict z_bin_p = ws->z_bin;
+    double *restrict d_eta_p = ws->d_eta;
+    double *restrict d2_ee_p = ws->d2_ee;
     for (size_t i = 0; i < Np; i += 4) {
-        float64x2_t e0 = vminq_f64(vmaxq_f64(vld1q_f64(ws->eta + i), lim_lo), lim_hi);
-        float64x2_t e1 = vminq_f64(vmaxq_f64(vld1q_f64(ws->eta + i + 2), lim_lo), lim_hi);
+        float64x2_t e0 = vminq_f64(vmaxq_f64(vld1q_f64(eta_p + i), lim_lo), lim_hi);
+        float64x2_t e1 = vminq_f64(vmaxq_f64(vld1q_f64(eta_p + i + 2), lim_lo), lim_hi);
         float64x2_t em0, em1, L0, L1;
         neon_exp_4d(vnegq_f64(vabsq_f64(e0)), vnegq_f64(vabsq_f64(e1)), &em0, &em1);
         neon_log1p_4d(em0, em1, &L0, &L1);
@@ -882,15 +904,15 @@ static void eval_logit(Workspace *ws, const double *gamma, const double *w,
         float64x2_t p0 = vdivq_f64(vbslq_f64(vcgeq_f64(e0, vzero), vone, em0), vaddq_f64(vone, em0));
         float64x2_t p1 = vdivq_f64(vbslq_f64(vcgeq_f64(e1, vzero), vone, em1), vaddq_f64(vone, em1));
         float64x2_t w0 = vld1q_f64(w + i), w1 = vld1q_f64(w + i + 2);
-        float64x2_t z0 = vld1q_f64(ws->z_bin + i), z1 = vld1q_f64(ws->z_bin + i + 2);
+        float64x2_t z0 = vld1q_f64(z_bin_p + i), z1 = vld1q_f64(z_bin_p + i + 2);
 
         ll0 = vfmaq_f64(ll0, w0, vsubq_f64(vsubq_f64(vmulq_f64(z0, e0), vmaxq_f64(e0, vzero)), L0));
         ll1 = vfmaq_f64(ll1, w1, vsubq_f64(vsubq_f64(vmulq_f64(z1, e1), vmaxq_f64(e1, vzero)), L1));
-        vst1q_f64(ws->d_eta + i, vmulq_f64(w0, vsubq_f64(z0, p0)));
-        vst1q_f64(ws->d_eta + i + 2, vmulq_f64(w1, vsubq_f64(z1, p1)));
+        vst1q_f64(d_eta_p + i, vmulq_f64(w0, vsubq_f64(z0, p0)));
+        vst1q_f64(d_eta_p + i + 2, vmulq_f64(w1, vsubq_f64(z1, p1)));
         if (need_hess) {
-            vst1q_f64(ws->d2_ee + i, vmulq_f64(w0, vmulq_f64(p0, vsubq_f64(vone, p0))));
-            vst1q_f64(ws->d2_ee + i + 2, vmulq_f64(w1, vmulq_f64(p1, vsubq_f64(vone, p1))));
+            vst1q_f64(d2_ee_p + i, vmulq_f64(w0, vmulq_f64(p0, vsubq_f64(vone, p0))));
+            vst1q_f64(d2_ee_p + i + 2, vmulq_f64(w1, vmulq_f64(p1, vsubq_f64(vone, p1))));
         }
     }
     ll = vaddvq_f64(vaddq_f64(ll0, ll1));
@@ -913,8 +935,8 @@ static void eval_logit(Workspace *ws, const double *gamma, const double *w,
     if (need_hess) weighted_gram_simd(Np, K, K, ws->X_col, ws->d2_ee, negH);
 }
 
-static void eval_ztnb2(Workspace *ws, const double *theta, const double *w_pos,
-                       int need_hess, double *ll_out, double *grad, double *negH) {
+static void eval_ztnb2(Workspace *restrict ws, const double *restrict theta, const double *restrict w_pos,
+                       int need_hess, double *restrict ll_out, double *restrict grad, double *restrict negH) {
     size_t Np = ws->N_pos_pad, K = ws->K, P = K + 1;
     double delta = theta[K];
     double alpha = exact_exp_s(delta);
@@ -930,10 +952,20 @@ static void eval_ztnb2(Workspace *ws, const double *theta, const double *w_pos,
     float64x2_t lim_hi = vdupq_n_f64(30.0), lim_lo = vdupq_n_f64(-30.0);
     float64x2_t u_big = vdupq_n_f64(40.0), u_tiny = vdupq_n_f64(1e-4);
     int fast_tbl = (ws->y_max <= TABLE_CAP);
+    const double *restrict eta_p = ws->eta;
+    const double *restrict y_pos_p = ws->y_pos;
+    const uint32_t *restrict y_pos_int_p = ws->y_pos_int;
+    const double *restrict A0_p = ws->A0;
+    const double *restrict A1_p = ws->A1;
+    const double *restrict A2_p = ws->A2;
+    double *restrict d_eta_p = ws->d_eta;
+    double *restrict d_delta_p = ws->d_delta;
+    double *restrict d2_ee_p = ws->d2_ee;
+    double *restrict d2_ed_p = ws->d2_ed;
 
     for (size_t i = 0; i < Np; i += 4) {
-        float64x2_t e0 = vminq_f64(vmaxq_f64(vld1q_f64(ws->eta + i), lim_lo), lim_hi);
-        float64x2_t e1 = vminq_f64(vmaxq_f64(vld1q_f64(ws->eta + i + 2), lim_lo), lim_hi);
+        float64x2_t e0 = vminq_f64(vmaxq_f64(vld1q_f64(eta_p + i), lim_lo), lim_hi);
+        float64x2_t e1 = vminq_f64(vmaxq_f64(vld1q_f64(eta_p + i + 2), lim_lo), lim_hi);
         float64x2_t mu0, mu1, L0, L1, p0_0, p0_1, c0, c1;
         neon_exp_4d(e0, e1, &mu0, &mu1);
         float64x2_t am0 = vmulq_f64(va, mu0), am1 = vmulq_f64(va, mu1);
@@ -972,17 +1004,17 @@ static void eval_ztnb2(Workspace *ws, const double *theta, const double *w_pos,
         for (int h = 0; h < 2; h++) {
             size_t idx = i + (size_t)(h * 2);
             float64x2_t wi = vld1q_f64(w_pos + idx);
-            float64x2_t yi = vld1q_f64(ws->y_pos + idx);
+            float64x2_t yi = vld1q_f64(y_pos_p + idx);
             float64x2_t va0, va1, va2;
             if (fast_tbl) {
-                uint32_t y0 = ws->y_pos_int[idx], y1 = ws->y_pos_int[idx + 1];
-                va0 = (float64x2_t){ ws->A0[y0], ws->A0[y1] };
-                va1 = (float64x2_t){ ws->A1[y0], ws->A1[y1] };
-                va2 = (float64x2_t){ ws->A2[y0], ws->A2[y1] };
+                uint32_t y0 = y_pos_int_p[idx], y1 = y_pos_int_p[idx + 1];
+                va0 = (float64x2_t){ A0_p[y0], A0_p[y1] };
+                va1 = (float64x2_t){ A1_p[y0], A1_p[y1] };
+                va2 = (float64x2_t){ A2_p[y0], A2_p[y1] };
             } else {
                 double a00, a10, a20, a01, a11, a21;
-                get_a_terms(ws, (int)ws->y_pos_int[idx], alpha, &a00, &a10, &a20);
-                get_a_terms(ws, (int)ws->y_pos_int[idx + 1], alpha, &a01, &a11, &a21);
+                get_a_terms(ws, (int)y_pos_int_p[idx], alpha, &a00, &a10, &a20);
+                get_a_terms(ws, (int)y_pos_int_p[idx + 1], alpha, &a01, &a11, &a21);
                 va0 = (float64x2_t){ a00, a01 };
                 va1 = (float64x2_t){ a10, a11 };
                 va2 = (float64x2_t){ a20, a21 };
@@ -997,8 +1029,8 @@ static void eval_ztnb2(Workspace *ws, const double *theta, const double *w_pos,
             float64x2_t ud = vsubq_f64(ue, us[h]);
             float64x2_t de = vfmsq_f64(vmulq_f64(q, ymm), Rs[h], ue);
             float64x2_t dd = vfmsq_f64(vfmsq_f64(vaddq_f64(va1, us[h]), vmulq_f64(mus[h], opay), q), Rs[h], ud);
-            vst1q_f64(ws->d_eta + idx, vmulq_f64(wi, de));
-            vst1q_f64(ws->d_delta + idx, vmulq_f64(wi, dd));
+            vst1q_f64(d_eta_p + idx, vmulq_f64(wi, de));
+            vst1q_f64(d_delta_p + idx, vmulq_f64(wi, dd));
             v_gd = vfmaq_f64(v_gd, wi, dd);
 
             if (need_hess) {
@@ -1015,8 +1047,8 @@ static void eval_ztnb2(Workspace *ws, const double *theta, const double *w_pos,
                 float64x2_t d2ee = vfmaq_f64(vfmsq_f64(d2ee_nb, Rs[h], uee), R1v, vmulq_f64(ue, ue));
                 float64x2_t d2ed = vfmaq_f64(vfmsq_f64(d2ed_nb, Rs[h], ued), R1v, vmulq_f64(ue, ud));
                 float64x2_t d2dd = vfmaq_f64(vfmsq_f64(d2dd_nb, Rs[h], udd), R1v, vmulq_f64(ud, ud));
-                vst1q_f64(ws->d2_ee + idx, vnegq_f64(vmulq_f64(wi, d2ee)));
-                vst1q_f64(ws->d2_ed + idx, vnegq_f64(vmulq_f64(wi, d2ed)));
+                vst1q_f64(d2_ee_p + idx, vnegq_f64(vmulq_f64(wi, d2ee)));
+                vst1q_f64(d2_ed_p + idx, vnegq_f64(vmulq_f64(wi, d2ed)));
                 v_nh = vfmsq_f64(v_nh, wi, d2dd);
             }
         }
@@ -1278,8 +1310,8 @@ static int cmp_double(const void *a, const void *b) {
     return (da > db) - (da < db);
 }
 
-static void eval_hurdle_pm_vec(size_t Np, const double *eg_in, const double *ez_in,
-                               double alpha, double *p_out, double *m_out) {
+static void eval_hurdle_pm_vec(size_t Np, const double *restrict eg_in, const double *restrict ez_in,
+                               double alpha, double *restrict p_out, double *restrict m_out) {
     double inv_a = 1.0 / alpha;
 #if defined(__aarch64__)
     float64x2_t va = vdupq_n_f64(alpha), vinva = vdupq_n_f64(inv_a);
@@ -1330,10 +1362,10 @@ static void eval_hurdle_pm_vec(size_t Np, const double *eg_in, const double *ez_
 #endif
 }
 
-static void eval_hurdle_contrast_4d(size_t Np, const double *w, const double *eg0, const double *ez0,
-                                    const double *p0_vec, const double *m0_vec,
-                                    double gamma_k, double beta_k, double alpha,
-                                    double *ext_sum_out, double *int_sum_out) {
+static void eval_hurdle_contrast_4d(size_t Np, const double *restrict w, const double *restrict eg0,
+                                    const double *restrict ez0, const double *restrict p0_vec,
+                                    const double *restrict m0_vec, double gamma_k, double beta_k,
+                                    double alpha, double *restrict ext_sum_out, double *restrict int_sum_out) {
     double inv_a = 1.0 / alpha;
 #if defined(__aarch64__)
     float64x2_t v_ext = vdupq_n_f64(0.0), v_int = vdupq_n_f64(0.0);
@@ -1401,24 +1433,27 @@ static void eval_hurdle_contrast_4d(size_t Np, const double *w, const double *eg
 #endif
 }
 
-static double compute_nb2_ames(Workspace *ws, const double *w, const double *theta_nb2, double *ame_out) {
+static double compute_nb2_ames(Workspace *restrict ws, const double *restrict w,
+                               const double *restrict theta_nb2, double *restrict ame_out) {
     size_t Np = ws->N_pad, K = ws->K;
     compute_eta_simd(Np, K, ws->X_col, theta_nb2, ws->eta);
     double sw = 0.0, sum_wmu = 0.0;
 #if defined(__aarch64__)
     float64x2_t vsw = vdupq_n_f64(0.0), vsm = vdupq_n_f64(0.0);
     float64x2_t hi = vdupq_n_f64(30.0), lo = vdupq_n_f64(-30.0);
+    const double *restrict eta_p = ws->eta;
+    double *restrict d2_ee_p = ws->d2_ee;
     for (size_t i = 0; i < Np; i += 4) {
-        float64x2_t e0 = vminq_f64(vmaxq_f64(vld1q_f64(ws->eta + i), lo), hi);
-        float64x2_t e1 = vminq_f64(vmaxq_f64(vld1q_f64(ws->eta + i + 2), lo), hi);
+        float64x2_t e0 = vminq_f64(vmaxq_f64(vld1q_f64(eta_p + i), lo), hi);
+        float64x2_t e1 = vminq_f64(vmaxq_f64(vld1q_f64(eta_p + i + 2), lo), hi);
         float64x2_t m0, m1;
         neon_exp_4d(e0, e1, &m0, &m1);
         float64x2_t w0 = vld1q_f64(w + i), w1 = vld1q_f64(w + i + 2);
         vsw = vaddq_f64(vsw, vaddq_f64(w0, w1));
         float64x2_t wm0 = vmulq_f64(w0, m0), wm1 = vmulq_f64(w1, m1);
         vsm = vaddq_f64(vsm, vaddq_f64(wm0, wm1));
-        vst1q_f64(ws->d2_ee + i, wm0);
-        vst1q_f64(ws->d2_ee + i + 2, wm1);
+        vst1q_f64(d2_ee_p + i, wm0);
+        vst1q_f64(d2_ee_p + i + 2, wm1);
     }
     sw = vaddvq_f64(vsw);
     sum_wmu = vaddvq_f64(vsm);
@@ -1491,10 +1526,10 @@ static double compute_nb2_ames(Workspace *ws, const double *w, const double *the
     return mean_ey;
 }
 
-static void compute_hurdle_ames(Workspace *ws, const double *w,
-                                const double *gamma, const double *theta_zt,
-                                double *mean_ey_out, double *mean_p_out,
-                                double *ame_out, double *ext_out, double *int_out) {
+static void compute_hurdle_ames(Workspace *restrict ws, const double *restrict w,
+                                const double *restrict gamma, const double *restrict theta_zt,
+                                double *restrict mean_ey_out, double *restrict mean_p_out,
+                                double *restrict ame_out, double *restrict ext_out, double *restrict int_out) {
     size_t Np = ws->N_pad, K = ws->K;
     compute_eta_simd(Np, K, ws->X_col, gamma, ws->eta);
     compute_eta_simd(Np, K, ws->X_col, theta_zt, ws->d_eta); /* reuse d_eta for ez */
@@ -1507,16 +1542,20 @@ static void compute_hurdle_ames(Workspace *ws, const double *w,
     float64x2_t va = vdupq_n_f64(alpha), vinva = vdupq_n_f64(inv_a);
     float64x2_t vone = vdupq_n_f64(1.0), vzero = vdupq_n_f64(0.0);
     float64x2_t u_big = vdupq_n_f64(40.0), u_tiny = vdupq_n_f64(1e-4);
+    const double *restrict eta_p = ws->eta;
+    const double *restrict ez_p = ws->d_eta;
+    double *restrict d2_ee_p = ws->d2_ee;
+    double *restrict d2_ed_p = ws->d2_ed;
     for (size_t i = 0; i < Np; i += 4) {
-        float64x2_t eg0 = vminq_f64(vmaxq_f64(vld1q_f64(ws->eta + i), vdupq_n_f64(-35.0)), vdupq_n_f64(35.0));
-        float64x2_t eg1 = vminq_f64(vmaxq_f64(vld1q_f64(ws->eta + i + 2), vdupq_n_f64(-35.0)), vdupq_n_f64(35.0));
+        float64x2_t eg0 = vminq_f64(vmaxq_f64(vld1q_f64(eta_p + i), vdupq_n_f64(-35.0)), vdupq_n_f64(35.0));
+        float64x2_t eg1 = vminq_f64(vmaxq_f64(vld1q_f64(eta_p + i + 2), vdupq_n_f64(-35.0)), vdupq_n_f64(35.0));
         float64x2_t ex0, ex1;
         neon_exp_4d(vnegq_f64(eg0), vnegq_f64(eg1), &ex0, &ex1);
         float64x2_t p_0 = vdivq_f64(vone, vaddq_f64(vone, ex0));
         float64x2_t p_1 = vdivq_f64(vone, vaddq_f64(vone, ex1));
 
-        float64x2_t ez0 = vminq_f64(vmaxq_f64(vld1q_f64(ws->d_eta + i), vdupq_n_f64(-30.0)), vdupq_n_f64(30.0));
-        float64x2_t ez1 = vminq_f64(vmaxq_f64(vld1q_f64(ws->d_eta + i + 2), vdupq_n_f64(-30.0)), vdupq_n_f64(30.0));
+        float64x2_t ez0 = vminq_f64(vmaxq_f64(vld1q_f64(ez_p + i), vdupq_n_f64(-30.0)), vdupq_n_f64(30.0));
+        float64x2_t ez1 = vminq_f64(vmaxq_f64(vld1q_f64(ez_p + i + 2), vdupq_n_f64(-30.0)), vdupq_n_f64(30.0));
         float64x2_t mu0, mu1, L0, L1, p0_0, p0_1;
         neon_exp_4d(ez0, ez1, &mu0, &mu1);
         float64x2_t am0 = vmulq_f64(va, mu0), am1 = vmulq_f64(va, mu1);
@@ -1550,8 +1589,8 @@ static void compute_hurdle_ames(Workspace *ws, const double *w,
             float64x2_t wint = vmulq_f64(wi, vmulq_f64(ey, vfmsq_f64(vone, R, vmulq_f64(mus[h], q))));
             v_sext = vaddq_f64(v_sext, wext);
             v_sint = vaddq_f64(v_sint, wint);
-            vst1q_f64(ws->d2_ee + idx, wext);
-            vst1q_f64(ws->d2_ed + idx, wint);
+            vst1q_f64(d2_ee_p + idx, wext);
+            vst1q_f64(d2_ed_p + idx, wint);
         }
     }
     sw = vaddvq_f64(v_sw); sp = vaddvq_f64(v_sp); sey = vaddvq_f64(v_sey);
@@ -1607,16 +1646,18 @@ static void compute_hurdle_ames(Workspace *ws, const double *w,
                 memcpy(ws->tmp_ez0, ws->d_eta, Np * sizeof(double));
                 for (size_t m = 0; m < K; m++) {
                     if (!((mask >> m) & 1ULL)) continue;
-                    const double *xm = ws->X_col + m * Np;
+                    const double *restrict xm = ws->X_col + m * Np;
+                    double *restrict eg0_p = ws->tmp_eg0;
+                    double *restrict ez0_p = ws->tmp_ez0;
                     double gm = gamma[m], bm = theta_zt[m];
 #if defined(__aarch64__)
                     float64x2_t vgm = vdupq_n_f64(gm), vbm = vdupq_n_f64(bm);
                     for (size_t i = 0; i < Np; i += 4) {
                         float64x2_t x0 = vld1q_f64(xm + i), x1 = vld1q_f64(xm + i + 2);
-                        vst1q_f64(ws->tmp_eg0 + i, vfmsq_f64(vld1q_f64(ws->tmp_eg0 + i), x0, vgm));
-                        vst1q_f64(ws->tmp_eg0 + i + 2, vfmsq_f64(vld1q_f64(ws->tmp_eg0 + i + 2), x1, vgm));
-                        vst1q_f64(ws->tmp_ez0 + i, vfmsq_f64(vld1q_f64(ws->tmp_ez0 + i), x0, vbm));
-                        vst1q_f64(ws->tmp_ez0 + i + 2, vfmsq_f64(vld1q_f64(ws->tmp_ez0 + i + 2), x1, vbm));
+                        vst1q_f64(eg0_p + i, vfmsq_f64(vld1q_f64(eg0_p + i), x0, vgm));
+                        vst1q_f64(eg0_p + i + 2, vfmsq_f64(vld1q_f64(eg0_p + i + 2), x1, vgm));
+                        vst1q_f64(ez0_p + i, vfmsq_f64(vld1q_f64(ez0_p + i), x0, vbm));
+                        vst1q_f64(ez0_p + i + 2, vfmsq_f64(vld1q_f64(ez0_p + i + 2), x1, vbm));
                     }
 #else
                     for (size_t i = 0; i < Np; i++) {
