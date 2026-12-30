@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Keep Python assertions active even when the caller enables optimization.
+unset PYTHONOPTIMIZE
 # Strictly NON-MUTATING end-to-end release verification script for deluair/nbhurdle-silicon.
 # Writes all temporary build/test artifacts into an ephemeral /tmp directory and cleans up on exit.
 # Never modifies tracked dist/, data/, assets/, or README.md.
